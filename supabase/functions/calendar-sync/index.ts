@@ -12,7 +12,7 @@ export async function handleCalendarSync(
         return { ok: true, googleEventId: result.id, updated: result.updated };
       }
       case "update": {
-        if (!request.card.googleEventId) {
+        if (!request.card?.googleEventId?.trim()) {
           return {
             ok: false,
             errorMessage: "googleEventId is required for update",
@@ -22,7 +22,7 @@ export async function handleCalendarSync(
         return { ok: true, googleEventId: result.id, updated: result.updated };
       }
       case "delete": {
-        if (!request.card.googleEventId) {
+        if (!request.card?.googleEventId?.trim()) {
           return {
             ok: false,
             errorMessage: "googleEventId is required for delete",
@@ -58,6 +58,8 @@ if (import.meta.main) {
     return Response.json({
       ok: false,
       errorMessage: "Google Calendar client binding is missing",
+    }, {
+      status: 501,
     });
   });
 }
