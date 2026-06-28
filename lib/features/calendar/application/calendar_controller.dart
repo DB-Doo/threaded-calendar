@@ -39,7 +39,8 @@ final class CalendarController {
     required DateTime start,
     required DateTime end,
   }) async {
+    final visibleDate = current.visibleDate;
     await _repository.rescheduleCard(cardId: cardId, start: start, end: end);
-    await load(current.visibleDate);
+    await load(visibleDate);
   }
 }
