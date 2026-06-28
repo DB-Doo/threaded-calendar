@@ -38,6 +38,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tappedCardId, 'draft');
+    tappedCardId = null;
 
     await tester.tap(
       find.descendant(
@@ -51,25 +52,109 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(deletedCardId, 'draft');
+    expect(tappedCardId, isNull);
+  });
+
+  testWidgets('uses stored card dates consistently for filtering and time', (
+    tester,
+  ) async {
+    final snapshot = _snapshotWith(
+      threads: const [
+        CalendarThread(
+          id: 'personal',
+          name: 'Personal',
+          group: 'Personal',
+          color: Color(0xFF0F766E),
+        ),
+      ],
+      cards: [
+        TimelineCard(
+          id: 'boundary',
+          threadId: 'personal',
+          title: 'Boundary appointment',
+          start: DateTime.utc(2026, 5, 23, 1, 15),
+          end: DateTime.utc(2026, 5, 23, 2, 45),
+          kind: TimelineCardKind.event,
+          syncStatus: SyncStatus.synced(),
+        ),
+      ],
+    );
+
+    await _pumpFocusedDay(
+      tester,
+      snapshot: snapshot,
+      selectedDate: DateTime.utc(2026, 5, 22),
+    );
+
+    expect(find.text('Boundary appointment'), findsNothing);
+
+    await _pumpFocusedDay(
+      tester,
+      snapshot: snapshot,
+      selectedDate: DateTime.utc(2026, 5, 23),
+    );
+
+    expect(find.text('Boundary appointment'), findsOneWidget);
+    expect(find.text('1:15 AM'), findsOneWidget);
+  });
+
+  testWidgets('long thread names ellipsize on narrow mobile widths', (
+    tester,
+  ) async {
+    const longThreadName =
+        'A very long operational calendar thread name that should not overflow';
+    final snapshot = _snapshotWith(
+      threads: const [
+        CalendarThread(
+          id: 'long-thread',
+          name: longThreadName,
+          group: 'Work',
+          color: Color(0xFF7C3AED),
+        ),
+      ],
+      cards: [
+        TimelineCard(
+          id: 'long-thread-card',
+          threadId: 'long-thread',
+          title: 'Review supplier terms',
+          start: DateTime.utc(2026, 5, 22, 9),
+          end: DateTime.utc(2026, 5, 22, 10),
+          kind: TimelineCardKind.task,
+          syncStatus: SyncStatus.synced(),
+        ),
+      ],
+    );
+
+    await _pumpFocusedDay(
+      tester,
+      snapshot: snapshot,
+      surfaceSize: const Size(320, 640),
+    );
+
+    expect(find.text(longThreadName), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }
 
 Future<void> _pumpFocusedDay(
   WidgetTester tester, {
+  CalendarSnapshot? snapshot,
+  DateTime? selectedDate,
+  Size surfaceSize = const Size(390, 844),
   ValueChanged<TimelineCard>? onCardTap,
   ValueChanged<TimelineCard>? onDeleteCard,
 }) async {
-  await tester.binding.setSurfaceSize(const Size(390, 844));
+  await tester.binding.setSurfaceSize(surfaceSize);
   addTearDown(() => tester.binding.setSurfaceSize(null));
 
-  final snapshot = await _sampleSnapshot();
+  final resolvedSnapshot = snapshot ?? await _sampleSnapshot();
 
   await tester.pumpWidget(
     MaterialApp(
       home: Scaffold(
         body: FocusedDayView(
-          snapshot: snapshot,
-          selectedDate: DateTime.utc(2026, 5, 22),
+          snapshot: resolvedSnapshot,
+          selectedDate: selectedDate ?? DateTime.utc(2026, 5, 22),
           onCardTap: onCardTap,
           onDeleteCard: onDeleteCard,
         ),
@@ -80,4 +165,16 @@ Future<void> _pumpFocusedDay(
 
 Future<CalendarSnapshot> _sampleSnapshot() {
   return SampleCalendarRepository().loadWeek(DateTime.utc(2026, 5, 22));
+}
+
+CalendarSnapshot _snapshotWith({
+  required List<CalendarThread> threads,
+  required List<TimelineCard> cards,
+}) {
+  return CalendarSnapshot(
+    visibleDate: DateTime.utc(2026, 5, 22),
+    threads: threads,
+    cards: cards,
+    dependencies: const [],
+  );
 }

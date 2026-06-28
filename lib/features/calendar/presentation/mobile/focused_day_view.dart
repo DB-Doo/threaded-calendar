@@ -44,25 +44,28 @@ final class FocusedDayView extends StatelessWidget {
                   itemCount: groupedCards.length,
                 ),
         ),
-        NavigationBar(
-          selectedIndex: 1,
-          destinations: const [
-            NavigationDestination(
-              icon: Icon(Icons.view_timeline_outlined),
-              selectedIcon: Icon(Icons.view_timeline),
-              label: 'Timeline',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.view_agenda_outlined),
-              selectedIcon: Icon(Icons.view_agenda),
-              label: 'Agenda',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.search_outlined),
-              selectedIcon: Icon(Icons.search),
-              label: 'Search',
-            ),
-          ],
+        SafeArea(
+          top: false,
+          child: NavigationBar(
+            selectedIndex: 1,
+            destinations: const [
+              NavigationDestination(
+                icon: Icon(Icons.view_timeline_outlined),
+                selectedIcon: Icon(Icons.view_timeline),
+                label: 'Timeline',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.view_agenda_outlined),
+                selectedIcon: Icon(Icons.view_agenda),
+                label: 'Agenda',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.search_outlined),
+                selectedIcon: Icon(Icons.search),
+                label: 'Search',
+              ),
+            ],
+          ),
         ),
       ],
     );
@@ -110,6 +113,7 @@ final class _MobileDateBar extends StatelessWidget {
       color: theme.colorScheme.surface,
       elevation: 1,
       child: SafeArea(
+        top: false,
         bottom: false,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
@@ -194,33 +198,40 @@ final class _ThreadChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        border: Border.all(color: thread.color.withValues(alpha: 0.35)),
-        borderRadius: BorderRadius.circular(20),
-        color: thread.color.withValues(alpha: 0.08),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            DecoratedBox(
-              decoration: BoxDecoration(
-                color: thread.color,
-                shape: BoxShape.circle,
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border.all(color: thread.color.withValues(alpha: 0.35)),
+          borderRadius: BorderRadius.circular(20),
+          color: thread.color.withValues(alpha: 0.08),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: thread.color,
+                  shape: BoxShape.circle,
+                ),
+                child: const SizedBox.square(dimension: 8),
               ),
-              child: const SizedBox.square(dimension: 8),
-            ),
-            const SizedBox(width: 8),
-            Text(
-              thread.name,
-              style: theme.textTheme.labelLarge?.copyWith(
-                color: theme.colorScheme.onSurface,
-                fontWeight: FontWeight.w700,
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  thread.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: theme.colorScheme.onSurface,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -309,7 +320,7 @@ final class _MobileTimelineCard extends StatelessWidget {
   String _timeLabel(BuildContext context, DateTime start) {
     final materialLocalizations = MaterialLocalizations.of(context);
     return materialLocalizations.formatTimeOfDay(
-      TimeOfDay.fromDateTime(start.toLocal()),
+      TimeOfDay.fromDateTime(start),
       alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
     );
   }
