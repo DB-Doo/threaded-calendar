@@ -20,51 +20,62 @@ final class WeekTimelineView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final days = _weekDays(snapshot.visibleDate);
-    final cardRects = _cardRects(days);
 
     return Row(
       children: [
         ThreadSidebar(threads: snapshot.threads),
         Expanded(
-          child: Column(
-            children: [
-              DayHeader(days: days, today: snapshot.visibleDate),
-              Expanded(
-                child: Stack(
-                  children: [
-                    _GridBackground(
-                      days: days,
-                      rowCount: snapshot.threads.length,
-                    ),
-                    DependencyLayer(
-                      dependencies: snapshot.dependencies,
-                      cardRects: cardRects,
-                    ),
-                    for (final card in snapshot.cards)
-                      if (cardRects[card.id] case final rect?)
-                        Positioned(
-                          left: rect.left,
-                          top: rect.top,
-                          width: rect.width,
-                          height: rect.height,
-                          child: TimelineCardView(
-                            card: card,
-                            thread: snapshot.threads.firstWhere(
-                              (thread) => thread.id == card.threadId,
-                            ),
-                          ),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final dayWidth = constraints.maxWidth / days.length;
+              final cardRects = _cardRects(days, dayWidth);
+
+              return Column(
+                children: [
+                  DayHeader(
+                    days: days,
+                    today: snapshot.visibleDate,
+                    dayWidth: dayWidth,
+                  ),
+                  Expanded(
+                    child: Stack(
+                      children: [
+                        _GridBackground(
+                          days: days,
+                          rowCount: snapshot.threads.length,
+                          dayWidth: dayWidth,
                         ),
-                  ],
-                ),
-              ),
-            ],
+                        DependencyLayer(
+                          dependencies: snapshot.dependencies,
+                          cardRects: cardRects,
+                        ),
+                        for (final card in snapshot.cards)
+                          if (cardRects[card.id] case final rect?)
+                            Positioned(
+                              left: rect.left,
+                              top: rect.top,
+                              width: rect.width,
+                              height: rect.height,
+                              child: TimelineCardView(
+                                card: card,
+                                thread: snapshot.threads.firstWhere(
+                                  (thread) => thread.id == card.threadId,
+                                ),
+                              ),
+                            ),
+                      ],
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
         ),
       ],
     );
   }
 
-  Map<String, Rect> _cardRects(List<DateTime> days) {
+  Map<String, Rect> _cardRects(List<DateTime> days, double dayWidth) {
     final result = <String, Rect>{};
     for (final card in snapshot.cards) {
       final threadIndex = snapshot.threads.indexWhere(
@@ -80,7 +91,7 @@ final class WeekTimelineView extends StatelessWidget {
         continue;
       }
       result[card.id] = Rect.fromLTWH(
-        dayIndex * 150 + 18,
+        dayIndex * dayWidth + 18,
         threadIndex * rowHeight + 20,
         cardWidth,
         cardHeight,
@@ -100,17 +111,23 @@ final class WeekTimelineView extends StatelessWidget {
 }
 
 final class _GridBackground extends StatelessWidget {
-  const _GridBackground({required this.days, required this.rowCount});
+  const _GridBackground({
+    required this.days,
+    required this.rowCount,
+    required this.dayWidth,
+  });
 
   final List<DateTime> days;
   final int rowCount;
+  final double dayWidth;
 
   @override
   Widget build(BuildContext context) {
     return Row(
       children: [
         for (final day in days)
-          Expanded(
+          SizedBox(
+            width: dayWidth,
             child: Container(
               decoration: BoxDecoration(
                 color: day.weekday == DateTime.friday

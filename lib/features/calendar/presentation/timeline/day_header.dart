@@ -2,10 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 final class DayHeader extends StatelessWidget {
-  const DayHeader({required this.days, required this.today, super.key});
+  const DayHeader({
+    required this.days,
+    required this.today,
+    required this.dayWidth,
+    super.key,
+  });
 
   final List<DateTime> days;
   final DateTime today;
+  final double dayWidth;
 
   @override
   Widget build(BuildContext context) {
@@ -13,14 +19,14 @@ final class DayHeader extends StatelessWidget {
     return Row(
       children: [
         for (final day in days)
-          Expanded(
-            child: Container(
-              height: 56,
-              alignment: Alignment.center,
+          SizedBox(
+            width: dayWidth,
+            height: 56,
+            child: ColoredBox(
               color: _sameDate(day, today)
                   ? const Color(0xFFBFDBFE)
                   : Colors.white,
-              child: Text(labelFormat.format(day).toUpperCase()),
+              child: Center(child: Text(labelFormat.format(day).toUpperCase())),
             ),
           ),
       ],
