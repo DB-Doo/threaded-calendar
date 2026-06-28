@@ -264,10 +264,19 @@ final class SupabaseCalendarRepository implements CalendarRepository {
     required String operation,
     required TimelineCard card,
   }) async {
-    final data = await _gateway.invokeFunction(
-      _calendarSyncFunctionName,
-      body: {'operation': operation, 'card': _calendarSyncCard(card)},
-    );
+    final Object? data;
+    try {
+      data = await _gateway.invokeFunction(
+        _calendarSyncFunctionName,
+        body: {'operation': operation, 'card': _calendarSyncCard(card)},
+      );
+    } on FunctionException catch (error) {
+      return card.copyWith(syncStatus: SyncStatus.failed(_messageFrom(error)));
+    } catch (_) {
+      return card.copyWith(
+        syncStatus: const SyncStatus.failed(_googleWriteFailureMessage),
+      );
+    }
     if (data is! Map || data['ok'] != true) {
       final message = data is Map ? data['errorMessage'] : null;
       return card.copyWith(
@@ -318,6 +327,21 @@ final class SupabaseCalendarRepository implements CalendarRepository {
 
   static bool _requiresGoogleEventId(String operation) {
     return operation == 'create' || operation == 'update';
+  }
+
+  static String _messageFrom(FunctionException error) {
+    final details = error.details;
+    if (details is Map) {
+      final message = details['errorMessage'] ?? details['message'];
+      if (message is String && message.trim().isNotEmpty) {
+        return message.trim();
+      }
+    }
+    final reasonPhrase = error.reasonPhrase;
+    if (reasonPhrase != null && reasonPhrase.trim().isNotEmpty) {
+      return reasonPhrase.trim();
+    }
+    return _googleWriteFailureMessage;
   }
 }
 

@@ -388,6 +388,30 @@ void main() {
     expect(gateway.updatedCards.last.row['sync_status'], 'failed');
     expect(gateway.updatedCards.last.row['sync_message'], 'Delete denied');
   });
+
+  test(
+    'delete function exception preserves local row with failed status',
+    () async {
+      final gateway = _FakeSupabaseCalendarGateway()
+        ..syncError = const FunctionException(
+          status: 503,
+          details: {'errorMessage': 'Delete temporarily unavailable'},
+          reasonPhrase: 'Service Unavailable',
+        );
+      final repository = SupabaseCalendarRepository.withGateway(gateway);
+
+      await repository.deleteCard('card-1');
+
+      expect(gateway.deletedCards, isEmpty);
+      expect(gateway.updatedCards.first.row['sync_status'], 'pending');
+      expect(gateway.updatedCards.first.row['sync_message'], 'delete');
+      expect(gateway.updatedCards.last.row['sync_status'], 'failed');
+      expect(
+        gateway.updatedCards.last.row['sync_message'],
+        'Delete temporarily unavailable',
+      );
+    },
+  );
 }
 
 TimelineCard _cardWithSyncStatus(SyncStatus syncStatus) {
