@@ -4,10 +4,18 @@ import 'package:threaded_calendar/features/calendar/presentation/calendar_home_s
 import 'package:threaded_calendar/features/calendar/presentation/delete_card_dialog.dart';
 import 'package:threaded_calendar/features/calendar/presentation/edit_card_sheet.dart';
 import 'package:threaded_calendar/features/calendar/presentation/mobile/focused_day_view.dart';
+import 'package:threaded_calendar/features/calendar/presentation/sync_banner.dart';
 import 'package:threaded_calendar/features/calendar/presentation/timeline/timeline_card_view.dart';
 import 'package:threaded_calendar/features/calendar/presentation/timeline/week_timeline_view.dart';
 
 void main() {
+  testWidgets('shows sync banner from loaded card statuses', (tester) async {
+    await _pumpHome(tester);
+
+    expect(find.byType(SyncBanner), findsOneWidget);
+    expect(find.text('1 conflict needs review'), findsOneWidget);
+  });
+
   testWidgets('card tap edits a sample card title', (tester) async {
     await _pumpHome(tester);
 

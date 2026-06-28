@@ -1,0 +1,55 @@
+import 'package:flutter/material.dart';
+
+final class SyncBanner extends StatelessWidget {
+  const SyncBanner({
+    required this.pendingCount,
+    required this.conflictCount,
+    required this.errorMessage,
+    super.key,
+  });
+
+  final int pendingCount;
+  final int conflictCount;
+  final String? errorMessage;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      child: Container(
+        width: double.infinity,
+        color: _backgroundColor,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: Text(_message),
+      ),
+    );
+  }
+
+  String get _message {
+    final error = errorMessage;
+    if (error != null) {
+      return error;
+    }
+    if (conflictCount > 0) {
+      final noun = conflictCount == 1 ? 'conflict' : 'conflicts';
+      final verb = conflictCount == 1 ? 'needs' : 'need';
+      return '$conflictCount $noun $verb review';
+    }
+    if (pendingCount > 0) {
+      final noun = pendingCount == 1 ? 'change' : 'changes';
+      return '$pendingCount pending $noun';
+    }
+
+    return 'All changes synced';
+  }
+
+  Color get _backgroundColor {
+    if (errorMessage != null || conflictCount > 0) {
+      return const Color(0xFFFEE2E2);
+    }
+    if (pendingCount > 0) {
+      return const Color(0xFFFEF3C7);
+    }
+
+    return const Color(0xFFDCFCE7);
+  }
+}

@@ -7,6 +7,7 @@ import '../domain/calendar_models.dart';
 import 'delete_card_dialog.dart';
 import 'edit_card_sheet.dart';
 import 'mobile/focused_day_view.dart';
+import 'sync_banner.dart';
 import 'timeline/week_timeline_view.dart';
 
 final class CalendarHomeScreen extends StatefulWidget {
@@ -59,6 +60,14 @@ final class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
 
+    final cards = state.snapshot.cards;
+    final pendingCount = cards
+        .where((card) => card.syncStatus.isPending)
+        .length;
+    final conflictCount = cards
+        .where((card) => card.syncStatus.isConflict)
+        .length;
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('May 2026'),
@@ -72,16 +81,11 @@ final class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
       ),
       body: Column(
         children: [
-          if (_error case final error?)
-            MaterialBanner(
-              content: Text(error.toString()),
-              actions: [
-                TextButton(
-                  onPressed: () => setState(() => _error = null),
-                  child: const Text('Dismiss'),
-                ),
-              ],
-            ),
+          SyncBanner(
+            pendingCount: pendingCount,
+            conflictCount: conflictCount,
+            errorMessage: _error?.toString(),
+          ),
           Expanded(
             child: LayoutBuilder(
               builder: (context, constraints) {
