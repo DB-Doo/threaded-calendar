@@ -150,10 +150,7 @@ final class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
     if (state == null || title.isEmpty) {
       return;
     }
-    final thread = state.snapshot.threads.firstWhere(
-      (thread) => thread.id == 'reminders',
-      orElse: () => state.snapshot.threads.first,
-    );
+    final thread = state.snapshot.threads.first;
     final start = DateTime.utc(
       state.visibleDate.year,
       state.visibleDate.month,
@@ -166,7 +163,7 @@ final class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
       title: title,
       start: start,
       end: start.add(const Duration(hours: 1)),
-      kind: TimelineCardKind.reminder,
+      kind: TimelineCardKind.task,
       syncStatus: const SyncStatus.synced(),
     );
 

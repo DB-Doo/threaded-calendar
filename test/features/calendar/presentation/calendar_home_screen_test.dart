@@ -43,7 +43,9 @@ void main() {
     expect(find.text('Supplier quote'), findsNothing);
   });
 
-  testWidgets('create affordance adds a personal sample card', (tester) async {
+  testWidgets('create affordance adds a sample card to the first thread', (
+    tester,
+  ) async {
     await _pumpHome(tester);
 
     await tester.tap(find.byTooltip('Create sample card'));
@@ -62,7 +64,7 @@ void main() {
         matching: find.byType(TimelineCardView),
       ),
     );
-    expect(createdCard.card.threadId, 'reminders');
+    expect(createdCard.card.threadId, 'wheat');
   });
 
   testWidgets('drag reschedule moves a sample card locally', (tester) async {
