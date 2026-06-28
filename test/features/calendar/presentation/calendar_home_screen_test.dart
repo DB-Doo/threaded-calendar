@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:threaded_calendar/features/calendar/data/calendar_repository.dart';
+import 'package:threaded_calendar/features/calendar/domain/calendar_models.dart';
 import 'package:threaded_calendar/features/calendar/presentation/calendar_home_screen.dart';
 import 'package:threaded_calendar/features/calendar/presentation/delete_card_dialog.dart';
 import 'package:threaded_calendar/features/calendar/presentation/edit_card_sheet.dart';
@@ -14,6 +16,16 @@ void main() {
 
     expect(find.byType(SyncBanner), findsOneWidget);
     expect(find.text('1 conflict needs review'), findsOneWidget);
+  });
+
+  testWidgets('shows pending sync banner from loaded card statuses', (
+    tester,
+  ) async {
+    await _pumpHome(tester, repository: _PendingOnlyRepository());
+
+    expect(find.byType(SyncBanner), findsOneWidget);
+    expect(find.text('1 pending change'), findsOneWidget);
+    expect(find.text('1 conflict needs review'), findsNothing);
   });
 
   testWidgets('card tap edits a sample card title', (tester) async {
@@ -149,10 +161,66 @@ double _dayColumnLeft(WidgetTester tester, String dayLabel) {
 Future<void> _pumpHome(
   WidgetTester tester, {
   Size surfaceSize = const Size(1200, 800),
+  CalendarRepository? repository,
 }) async {
   await tester.binding.setSurfaceSize(surfaceSize);
   addTearDown(() => tester.binding.setSurfaceSize(null));
 
-  await tester.pumpWidget(const MaterialApp(home: CalendarHomeScreen()));
+  await tester.pumpWidget(
+    MaterialApp(home: CalendarHomeScreen(repository: repository)),
+  );
   await tester.pumpAndSettle();
+}
+
+final class _PendingOnlyRepository implements CalendarRepository {
+  @override
+  Future<CalendarSnapshot> loadWeek(DateTime visibleDate) async {
+    return CalendarSnapshot(
+      visibleDate: visibleDate,
+      threads: const [
+        CalendarThread(
+          id: 'personal',
+          name: 'Personal',
+          group: 'Personal',
+          color: Color(0xFF0F766E),
+        ),
+      ],
+      cards: [
+        TimelineCard(
+          id: 'pending-card',
+          threadId: 'personal',
+          title: 'Pending follow up',
+          start: DateTime.utc(2026, 5, 22, 9),
+          end: DateTime.utc(2026, 5, 22, 10),
+          kind: TimelineCardKind.task,
+          syncStatus: const SyncStatus.pending('update'),
+        ),
+      ],
+      dependencies: const [],
+    );
+  }
+
+  @override
+  Future<TimelineCard> createCard(TimelineCard card) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<TimelineCard> updateCard(TimelineCard card) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<TimelineCard> rescheduleCard({
+    required String cardId,
+    required DateTime start,
+    required DateTime end,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> deleteCard(String cardId) {
+    throw UnimplementedError();
+  }
 }

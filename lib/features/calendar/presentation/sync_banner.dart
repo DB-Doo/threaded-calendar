@@ -19,7 +19,11 @@ final class SyncBanner extends StatelessWidget {
         width: double.infinity,
         color: _backgroundColor,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: Text(_message),
+        child: Semantics(
+          container: true,
+          liveRegion: true,
+          child: Text(_message),
+        ),
       ),
     );
   }
