@@ -16,7 +16,7 @@ const corsHeaders = {
 export async function handleCalendarSync(
   request: CalendarSyncRequest,
   google: GoogleCalendarClient,
-  context: CalendarSyncContext = { userId: "local-test-user" },
+  context: CalendarSyncContext,
 ): Promise<CalendarSyncResponse> {
   try {
     const validationError = validateRequest(request);
@@ -180,7 +180,7 @@ function contextFromAuthorization(
 
   const token = authorization.substring("Bearer ".length);
   const parts = token.split(".");
-  if (parts.length < 2) {
+  if (parts.length !== 3) {
     return null;
   }
 

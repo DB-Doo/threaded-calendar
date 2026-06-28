@@ -343,16 +343,12 @@ final class SupabaseCalendarRepository implements CalendarRepository {
       googleEventId: recoveredGoogleEventId,
       syncStatus: SyncStatus.failed(message),
     );
-    try {
-      final row = await _gateway.updateCard(
-        id: insertedCard.id,
-        ownerId: ownerId,
-        row: SupabaseCalendarMapper.cardToRow(failedCard, ownerId),
-      );
-      return SupabaseCalendarMapper.cardFromRow(row);
-    } catch (_) {
-      return failedCard;
-    }
+    final row = await _gateway.updateCard(
+      id: insertedCard.id,
+      ownerId: ownerId,
+      row: SupabaseCalendarMapper.cardToRow(failedCard, ownerId),
+    );
+    return SupabaseCalendarMapper.cardFromRow(row);
   }
 
   Map<String, dynamic> _calendarSyncCard(TimelineCard card) {

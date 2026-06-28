@@ -9,4 +9,4 @@
 
 The app currently boots with the sample-data repository by default. When the Supabase repository is wired into the app shell, the Flutter client should sign the user in and call the Supabase Edge Function with the authenticated session.
 
-Deploy `calendar-sync` with JWT verification enabled. The function handles CORS preflight, derives the user id from the Supabase JWT, and passes that user context into the Google Calendar client boundary. Long-lived refresh token handling belongs behind that backend boundary, not directly in widgets.
+Deploy `calendar-sync` with JWT verification enabled; `supabase/config.toml` pins `verify_jwt = true` for that function. The function handles CORS preflight, derives the user id from the Supabase JWT, and passes that user context into the Google Calendar client boundary. Long-lived refresh token handling belongs behind that backend boundary, not directly in widgets.

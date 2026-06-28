@@ -18,13 +18,19 @@ const baseCard: CalendarSyncCard = {
 
 const syncContext: CalendarSyncContext = { userId: "user-1" };
 
-function authorizationHeader(userId = "user-1"): string {
+// Unit tests use unsigned JWT-shaped tokens because Supabase verifies the
+// Authorization JWT before this handler runs in deployed Edge Functions.
+function supabaseVerifiedAuthorizationHeader(userId = "user-1"): string {
   const encode = (value: unknown) =>
     btoa(JSON.stringify(value))
       .replaceAll("=", "")
       .replaceAll("+", "-")
       .replaceAll("/", "_");
   return `Bearer ${encode({ alg: "none" })}.${encode({ sub: userId })}.`;
+}
+
+function validTwoPartAuthorizationHeader(userId = "user-1"): string {
+  return supabaseVerifiedAuthorizationHeader(userId).slice(0, -1);
 }
 
 function recordingGoogleClient(calls: string[]): GoogleCalendarClient {
@@ -62,6 +68,7 @@ Deno.test("create writes to Google and returns event mapping", async () => {
       updateEvent: async () => ({ id: "unused", updated: "unused" }),
       deleteEvent: async () => undefined,
     },
+    syncContext,
   );
 
   assertEquals(createCalls, [baseCard]);
@@ -92,6 +99,7 @@ Deno.test("update writes to Google and returns event mapping", async () => {
       },
       deleteEvent: async () => undefined,
     },
+    syncContext,
   );
 
   assertEquals(updateCalls, [card]);
@@ -118,6 +126,7 @@ Deno.test("delete calls Google and returns the existing google event id", async 
         deleteCalls.push(deletedCard);
       },
     },
+    syncContext,
   );
 
   assertEquals(deleteCalls, [card]);
@@ -161,6 +170,7 @@ Deno.test("invalid operation returns error and does not call Google", async () =
       card: { ...baseCard, googleEventId: "google-existing-1" },
     } as unknown as CalendarSyncRequest,
     recordingGoogleClient(calls),
+    syncContext,
   );
 
   assertEquals(calls, []);
@@ -176,6 +186,7 @@ Deno.test("missing operation returns error and does not call Google", async () =
   const response = await handleCalendarSync(
     { card: baseCard } as unknown as CalendarSyncRequest,
     recordingGoogleClient(calls),
+    syncContext,
   );
 
   assertEquals(calls, []);
@@ -191,6 +202,7 @@ Deno.test("missing card returns error and does not call Google", async () => {
   const response = await handleCalendarSync(
     { operation: "create" } as unknown as CalendarSyncRequest,
     recordingGoogleClient(calls),
+    syncContext,
   );
 
   assertEquals(calls, []);
@@ -209,6 +221,7 @@ Deno.test("blank google calendar id returns error and does not call Google", asy
       card: { ...baseCard, googleCalendarId: " " },
     },
     recordingGoogleClient(calls),
+    syncContext,
   );
 
   assertEquals(calls, []);
@@ -227,6 +240,7 @@ Deno.test("invalid start timestamp returns error and does not call Google", asyn
       card: { ...baseCard, startsAt: "not-a-date" },
     },
     recordingGoogleClient(calls),
+    syncContext,
   );
 
   assertEquals(calls, []);
@@ -245,6 +259,7 @@ Deno.test("update without googleEventId returns error and does not call Google",
       card: baseCard,
     },
     recordingGoogleClient(calls),
+    syncContext,
   );
 
   assertEquals(calls, []);
@@ -263,6 +278,7 @@ Deno.test("delete with empty googleEventId returns error and does not call Googl
       card: { ...baseCard, googleEventId: "" },
     },
     recordingGoogleClient(calls),
+    syncContext,
   );
 
   assertEquals(calls, []);
@@ -285,6 +301,7 @@ Deno.test("thrown Error returns ok false with the message", async () => {
       updateEvent: async () => ({ id: "unused", updated: "unused" }),
       deleteEvent: async () => undefined,
     },
+    syncContext,
   );
 
   assertEquals(response, {
@@ -306,6 +323,7 @@ Deno.test("thrown non-Error returns ok false with Calendar sync failed", async (
       updateEvent: async () => ({ id: "unused", updated: "unused" }),
       deleteEvent: async () => undefined,
     },
+    syncContext,
   );
 
   assertEquals(response, {
@@ -356,11 +374,38 @@ Deno.test("http handler requires an authenticated user", async () => {
   });
 });
 
+Deno.test("http handler rejects malformed bearer tokens", async () => {
+  for (
+    const authorization of [
+      validTwoPartAuthorizationHeader("two-part-user"),
+      "Bearer header.payload",
+      "Bearer header.not-base64.signature",
+      supabaseVerifiedAuthorizationHeader(" "),
+      "bearer header.payload.signature",
+    ]
+  ) {
+    const response = await handleCalendarSyncHttpRequest(
+      new Request("http://localhost/calendar-sync", {
+        method: "POST",
+        headers: { authorization },
+        body: JSON.stringify({ operation: "create", card: baseCard }),
+      }),
+    );
+
+    assertEquals(response.status, 401);
+    assertEquals(response.headers.get("access-control-allow-origin"), "*");
+    assertEquals(await response.json(), {
+      ok: false,
+      errorMessage: "Authenticated user is required",
+    });
+  }
+});
+
 Deno.test("http handler rejects invalid json bodies", async () => {
   const response = await handleCalendarSyncHttpRequest(
     new Request("http://localhost/calendar-sync", {
       method: "POST",
-      headers: { authorization: authorizationHeader() },
+      headers: { authorization: supabaseVerifiedAuthorizationHeader() },
       body: "{",
     }),
   );
@@ -377,7 +422,9 @@ Deno.test("http handler invokes the sync contract", async () => {
   const response = await handleCalendarSyncHttpRequest(
     new Request("http://localhost/calendar-sync", {
       method: "POST",
-      headers: { authorization: authorizationHeader("user-http") },
+      headers: {
+        authorization: supabaseVerifiedAuthorizationHeader("user-http"),
+      },
       body: JSON.stringify({ operation: "create", card: baseCard }),
     }),
     {
@@ -406,7 +453,7 @@ Deno.test("http handler default client reports missing Google binding", async ()
   const response = await handleCalendarSyncHttpRequest(
     new Request("http://localhost/calendar-sync", {
       method: "POST",
-      headers: { authorization: authorizationHeader() },
+      headers: { authorization: supabaseVerifiedAuthorizationHeader() },
       body: JSON.stringify({ operation: "create", card: baseCard }),
     }),
   );

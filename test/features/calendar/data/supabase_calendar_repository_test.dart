@@ -394,6 +394,74 @@ void main() {
     },
   );
 
+  test(
+    'create preserves Google event id when compensation delete fails',
+    () async {
+      final gateway = _FakeSupabaseCalendarGateway()
+        ..syncResponses.addAll([
+          {
+            'ok': true,
+            'googleEventId': 'google-created-1',
+            'updated': '2026-05-19T10:01:00.000Z',
+          },
+          {'ok': false, 'errorMessage': 'Google delete denied'},
+        ])
+        ..failUpdateCallNumber = 1;
+      final repository = SupabaseCalendarRepository.withGateway(gateway);
+
+      final created = await repository.createCard(_unsyncedCard());
+
+      expect(gateway.syncBodies.map((body) => body['operation']), [
+        'create',
+        'delete',
+      ]);
+      expect(
+        gateway.updatedCards.last.row['google_event_id'],
+        'google-created-1',
+      );
+      expect(
+        gateway.updatedCards.last.row['sync_message'],
+        'Local calendar update failed after Google create; cleanup failed: '
+        'Google delete denied',
+      );
+      expect(created.googleEventId, 'google-created-1');
+      expect(
+        created.syncStatus,
+        isA<FailedSyncStatus>().having(
+          (status) => status.message,
+          'message',
+          'Local calendar update failed after Google create; cleanup failed: '
+              'Google delete denied',
+        ),
+      );
+    },
+  );
+
+  test('create surfaces recovery persistence failure', () async {
+    final gateway = _FakeSupabaseCalendarGateway()
+      ..syncResponses.addAll([
+        {
+          'ok': true,
+          'googleEventId': 'google-created-1',
+          'updated': '2026-05-19T10:01:00.000Z',
+        },
+        {'ok': false, 'errorMessage': 'Google delete denied'},
+      ])
+      ..failUpdateCallNumbers.addAll({1, 2});
+    final repository = SupabaseCalendarRepository.withGateway(gateway);
+
+    await expectLater(
+      repository.createCard(_unsyncedCard()),
+      throwsA(same(gateway.updateError)),
+    );
+
+    expect(gateway.syncBodies.map((body) => body['operation']), [
+      'create',
+      'delete',
+    ]);
+    expect(gateway.updatedCards, isEmpty);
+  });
+
   test('update validates owner row before Google sync', () async {
     final gateway = _FakeSupabaseCalendarGateway()
       ..syncResponse = {
@@ -530,8 +598,10 @@ final class _FakeSupabaseCalendarGateway implements SupabaseCalendarGateway {
     'googleEventId': 'google-existing-1',
     'updated': '2026-05-19T10:01:00.000Z',
   };
+  final syncResponses = <Object?>[];
   Object? syncError;
   int? failUpdateCallNumber;
+  final failUpdateCallNumbers = <int>{};
   Object updateError = StateError('local update failed');
 
   final cards = <String, Map<String, dynamic>>{};
@@ -596,7 +666,8 @@ final class _FakeSupabaseCalendarGateway implements SupabaseCalendarGateway {
     required Map<String, dynamic> row,
   }) async {
     _updateCallCount += 1;
-    if (_updateCallCount == failUpdateCallNumber) {
+    if (_updateCallCount == failUpdateCallNumber ||
+        failUpdateCallNumbers.contains(_updateCallCount)) {
       throw updateError;
     }
     final stored = Map<String, dynamic>.from(row);
@@ -620,6 +691,9 @@ final class _FakeSupabaseCalendarGateway implements SupabaseCalendarGateway {
     final error = syncError;
     if (error != null) {
       throw error;
+    }
+    if (syncResponses.isNotEmpty) {
+      return syncResponses.removeAt(0);
     }
     return syncResponse;
   }
