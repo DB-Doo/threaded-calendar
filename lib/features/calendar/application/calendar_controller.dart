@@ -36,15 +36,11 @@ final class CalendarController {
   }
 
   Future<void> createCard(TimelineCard card) async {
-    final visibleDate = current.visibleDate;
-    await _repository.createCard(card);
-    await load(visibleDate);
+    await _runMutation(() => _repository.createCard(card));
   }
 
   Future<void> updateCard(TimelineCard card) async {
-    final visibleDate = current.visibleDate;
-    await _repository.updateCard(card);
-    await load(visibleDate);
+    await _runMutation(() => _repository.updateCard(card));
   }
 
   Future<void> rescheduleCard({
@@ -52,14 +48,27 @@ final class CalendarController {
     required DateTime start,
     required DateTime end,
   }) async {
-    final visibleDate = current.visibleDate;
-    await _repository.rescheduleCard(cardId: cardId, start: start, end: end);
-    await load(visibleDate);
+    await _runMutation(
+      () => _repository.rescheduleCard(cardId: cardId, start: start, end: end),
+    );
   }
 
   Future<void> deleteCard(String cardId) async {
+    await _runMutation(() => _repository.deleteCard(cardId));
+  }
+
+  Future<void> _runMutation(Future<void> Function() mutation) async {
     final visibleDate = current.visibleDate;
-    await _repository.deleteCard(cardId);
-    await load(visibleDate);
+    final snapshot = current.snapshot;
+    try {
+      await mutation();
+      await load(visibleDate);
+    } catch (error) {
+      _state = CalendarState(
+        visibleDate: visibleDate,
+        snapshot: snapshot,
+        errorMessage: error.toString(),
+      );
+    }
   }
 }

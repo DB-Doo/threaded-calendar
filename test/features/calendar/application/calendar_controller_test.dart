@@ -1,5 +1,8 @@
+import 'dart:ui' show Color;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:threaded_calendar/features/calendar/application/calendar_controller.dart';
+import 'package:threaded_calendar/features/calendar/data/calendar_repository.dart';
 import 'package:threaded_calendar/features/calendar/data/sample_calendar_repository.dart';
 import 'package:threaded_calendar/features/calendar/domain/calendar_models.dart';
 
@@ -102,4 +105,119 @@ void main() {
       isFalse,
     );
   });
+
+  test(
+    'reschedule errors preserve the loaded snapshot and set errorMessage',
+    () async {
+      final repository = _FailingWriteRepository();
+      final controller = CalendarController(repository);
+      final loaded = await controller.load(DateTime.utc(2026, 5, 22));
+
+      await controller.rescheduleCard(
+        cardId: 'quote',
+        start: DateTime.utc(2026, 5, 21, 12),
+        end: DateTime.utc(2026, 5, 21, 13),
+      );
+
+      expect(controller.current.visibleDate, DateTime.utc(2026, 5, 22));
+      expect(controller.current.snapshot, same(loaded.snapshot));
+      expect(
+        controller.current.errorMessage,
+        'Bad state: calendar write failed',
+      );
+    },
+  );
+
+  test(
+    'create, update, and delete errors preserve snapshot and set errorMessage',
+    () async {
+      final operations = <Future<void> Function(CalendarController)>[
+        (controller) => controller.createCard(_followUpCard()),
+        (controller) => controller.updateCard(_followUpCard()),
+        (controller) => controller.deleteCard('follow-up'),
+      ];
+
+      for (final operation in operations) {
+        final repository = _FailingWriteRepository();
+        final controller = CalendarController(repository);
+        final loaded = await controller.load(DateTime.utc(2026, 5, 22));
+
+        await operation(controller);
+
+        expect(controller.current.visibleDate, DateTime.utc(2026, 5, 22));
+        expect(controller.current.snapshot, same(loaded.snapshot));
+        expect(
+          controller.current.errorMessage,
+          'Bad state: calendar write failed',
+        );
+      }
+    },
+  );
+}
+
+TimelineCard _followUpCard() {
+  return TimelineCard(
+    id: 'follow-up',
+    threadId: 'reminders',
+    title: 'Follow up',
+    start: DateTime.utc(2026, 5, 22, 16),
+    end: DateTime.utc(2026, 5, 22, 17),
+    kind: TimelineCardKind.task,
+    syncStatus: const SyncStatus.synced(),
+  );
+}
+
+final class _FailingWriteRepository implements CalendarRepository {
+  final _snapshot = CalendarSnapshot(
+    visibleDate: DateTime.utc(2026, 5, 22),
+    threads: const [
+      CalendarThread(
+        id: 'reminders',
+        name: 'Reminders',
+        group: 'Personal',
+        color: Color(0xFFDB2777),
+      ),
+    ],
+    cards: [
+      TimelineCard(
+        id: 'quote',
+        threadId: 'reminders',
+        title: 'Supplier quote',
+        start: DateTime.utc(2026, 5, 19, 10),
+        end: DateTime.utc(2026, 5, 19, 11),
+        kind: TimelineCardKind.event,
+        syncStatus: const SyncStatus.synced(),
+      ),
+    ],
+    dependencies: const [],
+  );
+
+  @override
+  Future<CalendarSnapshot> loadWeek(DateTime visibleDate) async {
+    return _snapshot;
+  }
+
+  @override
+  Future<TimelineCard> createCard(TimelineCard card) {
+    throw StateError('calendar write failed');
+  }
+
+  @override
+  Future<TimelineCard> updateCard(TimelineCard card) {
+    throw StateError('calendar write failed');
+  }
+
+  @override
+  Future<TimelineCard> rescheduleCard({
+    required String cardId,
+    required DateTime start,
+    required DateTime end,
+  }) {
+    throw StateError('calendar write failed');
+  }
+
+  @override
+  Future<void> deleteCard(String cardId) {
+    throw StateError('calendar write failed');
+  }
 }

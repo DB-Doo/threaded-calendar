@@ -235,7 +235,7 @@ final class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
       }
       setState(() {
         _state = _controller.current;
-        _error = null;
+        _error = _controller.current.errorMessage;
       });
     } catch (error) {
       if (!mounted) {
