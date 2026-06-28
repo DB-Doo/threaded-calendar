@@ -48,4 +48,30 @@ void main() {
 
     expect(card.requiresDeleteConfirmation, isTrue);
   });
+
+  test('copyWith can clear nullable card fields', () {
+    final card = TimelineCard(
+      id: 'card-3',
+      threadId: 'thread-1',
+      title: 'Permit review',
+      start: DateTime.utc(2026, 5, 23, 9),
+      end: DateTime.utc(2026, 5, 23, 10),
+      kind: TimelineCardKind.task,
+      notes: 'Call inspector first',
+      googleCalendarId: 'primary',
+      googleEventId: 'google-event-456',
+      syncStatus: const SyncStatus.synced(),
+    );
+
+    final cleared = card.copyWith(
+      notes: null,
+      googleCalendarId: null,
+      googleEventId: null,
+    );
+
+    expect(cleared.notes, isNull);
+    expect(cleared.googleCalendarId, isNull);
+    expect(cleared.googleEventId, isNull);
+    expect(cleared.requiresDeleteConfirmation, isFalse);
+  });
 }

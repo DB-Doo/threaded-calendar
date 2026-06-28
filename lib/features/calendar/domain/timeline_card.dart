@@ -1,5 +1,7 @@
 import 'sync_status.dart';
 
+const _unset = Object();
+
 enum TimelineCardKind { event, task, reminder }
 
 final class TimelineCard {
@@ -38,9 +40,9 @@ final class TimelineCard {
     DateTime? end,
     TimelineCardKind? kind,
     SyncStatus? syncStatus,
-    String? notes,
-    String? googleCalendarId,
-    String? googleEventId,
+    Object? notes = _unset,
+    Object? googleCalendarId = _unset,
+    Object? googleEventId = _unset,
   }) {
     return TimelineCard(
       id: id ?? this.id,
@@ -50,9 +52,13 @@ final class TimelineCard {
       end: end ?? this.end,
       kind: kind ?? this.kind,
       syncStatus: syncStatus ?? this.syncStatus,
-      notes: notes ?? this.notes,
-      googleCalendarId: googleCalendarId ?? this.googleCalendarId,
-      googleEventId: googleEventId ?? this.googleEventId,
+      notes: identical(notes, _unset) ? this.notes : notes as String?,
+      googleCalendarId: identical(googleCalendarId, _unset)
+          ? this.googleCalendarId
+          : googleCalendarId as String?,
+      googleEventId: identical(googleEventId, _unset)
+          ? this.googleEventId
+          : googleEventId as String?,
     );
   }
 
