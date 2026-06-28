@@ -1,9 +1,11 @@
-import 'package:flutter/material.dart';
+import 'dart:ui' show Color;
 
 import '../domain/calendar_models.dart';
 
 final class SupabaseCalendarMapper {
   const SupabaseCalendarMapper._();
+
+  static final _rgbHexPattern = RegExp(r'^[0-9a-fA-F]{6}$');
 
   static CalendarThread threadFromRow(Map<String, dynamic> row) {
     return CalendarThread(
@@ -55,10 +57,11 @@ final class SupabaseCalendarMapper {
 
   static SyncStatus _syncStatus(String value) {
     return switch (value) {
+      'synced' => const SyncStatus.synced(),
       'pending' => const SyncStatus.pending('remote write'),
       'failed' => const SyncStatus.failed('Sync failed'),
       'conflict' => const SyncStatus.conflict('Conflict needs review'),
-      _ => const SyncStatus.synced(),
+      _ => throw FormatException('Unknown sync_status value: $value', value),
     };
   }
 
@@ -73,6 +76,12 @@ final class SupabaseCalendarMapper {
 
   static Color _colorFromHex(String value) {
     final normalized = value.startsWith('#') ? value.substring(1) : value;
+    if (!_rgbHexPattern.hasMatch(normalized)) {
+      throw FormatException(
+        'Expected 6 RGB hex characters after optional #: $value',
+        value,
+      );
+    }
     return Color(int.parse('FF$normalized', radix: 16));
   }
 }
