@@ -145,6 +145,57 @@ Deno.test("missing operation returns error and does not call Google", async () =
   });
 });
 
+Deno.test("missing card returns error and does not call Google", async () => {
+  const calls: string[] = [];
+
+  const response = await handleCalendarSync(
+    { operation: "create" } as unknown as CalendarSyncRequest,
+    recordingGoogleClient(calls),
+  );
+
+  assertEquals(calls, []);
+  assertEquals(response, {
+    ok: false,
+    errorMessage: "Calendar sync card is required",
+  });
+});
+
+Deno.test("blank google calendar id returns error and does not call Google", async () => {
+  const calls: string[] = [];
+
+  const response = await handleCalendarSync(
+    {
+      operation: "create",
+      card: { ...baseCard, googleCalendarId: " " },
+    },
+    recordingGoogleClient(calls),
+  );
+
+  assertEquals(calls, []);
+  assertEquals(response, {
+    ok: false,
+    errorMessage: "googleCalendarId is required",
+  });
+});
+
+Deno.test("invalid start timestamp returns error and does not call Google", async () => {
+  const calls: string[] = [];
+
+  const response = await handleCalendarSync(
+    {
+      operation: "create",
+      card: { ...baseCard, startsAt: "not-a-date" },
+    },
+    recordingGoogleClient(calls),
+  );
+
+  assertEquals(calls, []);
+  assertEquals(response, {
+    ok: false,
+    errorMessage: "startsAt must be a valid timestamp",
+  });
+});
+
 Deno.test("update without googleEventId returns error and does not call Google", async () => {
   const calls: string[] = [];
 
