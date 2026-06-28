@@ -1,0 +1,89 @@
+create extension if not exists "pgcrypto";
+
+create table public.calendar_threads (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null,
+  name text not null,
+  thread_group text not null,
+  color text not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table public.timeline_cards (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null,
+  thread_id uuid not null references public.calendar_threads(id) on delete cascade,
+  title text not null,
+  notes text,
+  kind text not null check (kind in ('event', 'task', 'reminder')),
+  starts_at timestamptz not null,
+  ends_at timestamptz not null,
+  sync_status text not null default 'synced',
+  google_calendar_id text,
+  google_event_id text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table public.dependency_links (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null,
+  source_card_id uuid not null references public.timeline_cards(id) on delete cascade,
+  target_card_id uuid not null references public.timeline_cards(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  check (source_card_id <> target_card_id)
+);
+
+create table public.calendar_sync_states (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null,
+  google_calendar_id text not null,
+  sync_token text,
+  synced_through timestamptz,
+  last_error text,
+  updated_at timestamptz not null default now(),
+  unique (owner_id, google_calendar_id)
+);
+
+create table public.conflict_records (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null,
+  card_id uuid not null references public.timeline_cards(id) on delete cascade,
+  message text not null,
+  google_payload jsonb,
+  app_payload jsonb,
+  resolved_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+alter table public.calendar_threads enable row level security;
+alter table public.timeline_cards enable row level security;
+alter table public.dependency_links enable row level security;
+alter table public.calendar_sync_states enable row level security;
+alter table public.conflict_records enable row level security;
+
+create policy "calendar_threads_owner_access"
+on public.calendar_threads for all
+using (auth.uid() = owner_id)
+with check (auth.uid() = owner_id);
+
+create policy "timeline_cards_owner_access"
+on public.timeline_cards for all
+using (auth.uid() = owner_id)
+with check (auth.uid() = owner_id);
+
+create policy "dependency_links_owner_access"
+on public.dependency_links for all
+using (auth.uid() = owner_id)
+with check (auth.uid() = owner_id);
+
+create policy "calendar_sync_states_owner_access"
+on public.calendar_sync_states for all
+using (auth.uid() = owner_id)
+with check (auth.uid() = owner_id);
+
+create policy "conflict_records_owner_access"
+on public.conflict_records for all
+using (auth.uid() = owner_id)
+with check (auth.uid() = owner_id);
