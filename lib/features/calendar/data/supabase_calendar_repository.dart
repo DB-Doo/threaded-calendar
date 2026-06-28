@@ -1,6 +1,6 @@
 import 'dart:ui' show Color;
 
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:supabase/supabase.dart';
 
 import '../domain/calendar_models.dart';
 import 'calendar_repository.dart';
