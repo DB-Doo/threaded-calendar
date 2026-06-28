@@ -120,6 +120,8 @@ final class SupabaseCalendarRepository implements CalendarRepository {
   static const _googleWriteFailureMessage = 'Google Calendar write failed';
   static const _missingGoogleEventIdMessage =
       'Google Calendar response missing event id';
+  static const _createRecoveryFailureMessage =
+      'Local calendar update failed after Google create';
 
   final SupabaseCalendarGateway _gateway;
 
@@ -178,12 +180,20 @@ final class SupabaseCalendarRepository implements CalendarRepository {
       operation: 'create',
       card: insertedCard,
     );
-    final row = await _gateway.updateCard(
-      id: insertedCard.id,
-      ownerId: ownerId,
-      row: SupabaseCalendarMapper.cardToRow(syncedCard, ownerId),
-    );
-    return SupabaseCalendarMapper.cardFromRow(row);
+    try {
+      final row = await _gateway.updateCard(
+        id: insertedCard.id,
+        ownerId: ownerId,
+        row: SupabaseCalendarMapper.cardToRow(syncedCard, ownerId),
+      );
+      return SupabaseCalendarMapper.cardFromRow(row);
+    } catch (_) {
+      return _recoverFailedCreate(
+        ownerId: ownerId,
+        insertedCard: insertedCard,
+        syncedCard: syncedCard,
+      );
+    }
   }
 
   @override
@@ -302,6 +312,47 @@ final class SupabaseCalendarRepository implements CalendarRepository {
           : card.googleEventId,
       syncStatus: const SyncStatus.synced(),
     );
+  }
+
+  Future<TimelineCard> _recoverFailedCreate({
+    required String ownerId,
+    required TimelineCard insertedCard,
+    required TimelineCard syncedCard,
+  }) async {
+    var message = _createRecoveryFailureMessage;
+    String? recoveredGoogleEventId = syncedCard.googleEventId;
+    final googleEventId = syncedCard.googleEventId;
+    if (!syncedCard.syncStatus.isFailed &&
+        googleEventId != null &&
+        googleEventId.trim().isNotEmpty) {
+      final cleanupCard = await _writeGoogle(
+        operation: 'delete',
+        card: syncedCard,
+      );
+      if (cleanupCard.syncStatus case FailedSyncStatus(
+        message: final cleanupMessage,
+      )) {
+        message =
+            '$_createRecoveryFailureMessage; cleanup failed: $cleanupMessage';
+      } else {
+        recoveredGoogleEventId = null;
+      }
+    }
+
+    final failedCard = insertedCard.copyWith(
+      googleEventId: recoveredGoogleEventId,
+      syncStatus: SyncStatus.failed(message),
+    );
+    try {
+      final row = await _gateway.updateCard(
+        id: insertedCard.id,
+        ownerId: ownerId,
+        row: SupabaseCalendarMapper.cardToRow(failedCard, ownerId),
+      );
+      return SupabaseCalendarMapper.cardFromRow(row);
+    } catch (_) {
+      return failedCard;
+    }
   }
 
   Map<String, dynamic> _calendarSyncCard(TimelineCard card) {

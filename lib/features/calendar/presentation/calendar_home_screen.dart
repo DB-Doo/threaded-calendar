@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:uuid/uuid.dart';
 
 import '../application/calendar_controller.dart';
 import '../data/calendar_repository.dart';
@@ -21,6 +22,7 @@ final class CalendarHomeScreen extends StatefulWidget {
 
 final class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
   static final DateTime _visibleDate = DateTime.utc(2026, 5, 22);
+  static const Uuid _uuid = Uuid();
 
   late final CalendarController _controller;
   CalendarState? _state;
@@ -201,7 +203,7 @@ final class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
       8,
     );
     final card = TimelineCard(
-      id: 'sample-${DateTime.now().microsecondsSinceEpoch}',
+      id: _uuid.v4(),
       threadId: thread.id,
       title: title,
       start: start,

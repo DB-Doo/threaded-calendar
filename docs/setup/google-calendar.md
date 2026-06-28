@@ -7,4 +7,6 @@
 5. Use the least calendar scope that supports create, edit, and delete events.
 6. Store client IDs in platform config and store server-side secrets only in Supabase function secrets.
 
-The Flutter client signs the user in. Long-lived refresh token handling belongs to the backend boundary, not directly in widgets.
+The app currently boots with the sample-data repository by default. When the Supabase repository is wired into the app shell, the Flutter client should sign the user in and call the Supabase Edge Function with the authenticated session.
+
+Deploy `calendar-sync` with JWT verification enabled. The function handles CORS preflight, derives the user id from the Supabase JWT, and passes that user context into the Google Calendar client boundary. Long-lived refresh token handling belongs behind that backend boundary, not directly in widgets.

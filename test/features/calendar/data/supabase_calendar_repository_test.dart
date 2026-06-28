@@ -354,6 +354,46 @@ void main() {
     );
   });
 
+  test(
+    'create compensates Google event when final local update fails',
+    () async {
+      final gateway = _FakeSupabaseCalendarGateway()
+        ..syncResponse = {
+          'ok': true,
+          'googleEventId': 'google-created-1',
+          'updated': '2026-05-19T10:01:00.000Z',
+        }
+        ..failUpdateCallNumber = 1;
+      final repository = SupabaseCalendarRepository.withGateway(gateway);
+
+      final created = await repository.createCard(_unsyncedCard());
+
+      expect(gateway.syncBodies.map((body) => body['operation']), [
+        'create',
+        'delete',
+      ]);
+      expect(
+        gateway.syncBodies.last['card']['googleEventId'],
+        'google-created-1',
+      );
+      expect(gateway.updatedCards.last.row['google_event_id'], isNull);
+      expect(gateway.updatedCards.last.row['sync_status'], 'failed');
+      expect(
+        gateway.updatedCards.last.row['sync_message'],
+        'Local calendar update failed after Google create',
+      );
+      expect(created.googleEventId, isNull);
+      expect(
+        created.syncStatus,
+        isA<FailedSyncStatus>().having(
+          (status) => status.message,
+          'message',
+          'Local calendar update failed after Google create',
+        ),
+      );
+    },
+  );
+
   test('update validates owner row before Google sync', () async {
     final gateway = _FakeSupabaseCalendarGateway()
       ..syncResponse = {
@@ -491,6 +531,8 @@ final class _FakeSupabaseCalendarGateway implements SupabaseCalendarGateway {
     'updated': '2026-05-19T10:01:00.000Z',
   };
   Object? syncError;
+  int? failUpdateCallNumber;
+  Object updateError = StateError('local update failed');
 
   final cards = <String, Map<String, dynamic>>{};
   final insertedCards = <Map<String, dynamic>>[];
@@ -498,6 +540,7 @@ final class _FakeSupabaseCalendarGateway implements SupabaseCalendarGateway {
   final deletedCards = <String>[];
   final syncBodies = <Map<String, dynamic>>[];
   final loadedCardIds = <String>[];
+  var _updateCallCount = 0;
 
   String? loadedThreadsForOwner;
   String? loadedCardsForOwner;
@@ -552,6 +595,10 @@ final class _FakeSupabaseCalendarGateway implements SupabaseCalendarGateway {
     required String ownerId,
     required Map<String, dynamic> row,
   }) async {
+    _updateCallCount += 1;
+    if (_updateCallCount == failUpdateCallNumber) {
+      throw updateError;
+    }
     final stored = Map<String, dynamic>.from(row);
     updatedCards.add(_UpdatedCardCall(id: id, ownerId: ownerId, row: stored));
     cards[id] = stored;

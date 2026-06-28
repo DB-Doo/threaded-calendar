@@ -1,4 +1,4 @@
-import type { CalendarSyncCard } from "./types.ts";
+import type { CalendarSyncCard, CalendarSyncContext } from "./types.ts";
 
 export type GoogleCalendarWriteResult = {
   id: string;
@@ -6,7 +6,16 @@ export type GoogleCalendarWriteResult = {
 };
 
 export type GoogleCalendarClient = {
-  createEvent(card: CalendarSyncCard): Promise<GoogleCalendarWriteResult>;
-  updateEvent(card: CalendarSyncCard): Promise<GoogleCalendarWriteResult>;
-  deleteEvent(card: CalendarSyncCard): Promise<void>;
+  createEvent(
+    card: CalendarSyncCard,
+    context: CalendarSyncContext,
+  ): Promise<GoogleCalendarWriteResult>;
+  updateEvent(
+    card: CalendarSyncCard,
+    context: CalendarSyncContext,
+  ): Promise<GoogleCalendarWriteResult>;
+  deleteEvent(
+    card: CalendarSyncCard,
+    context: CalendarSyncContext,
+  ): Promise<void>;
 };

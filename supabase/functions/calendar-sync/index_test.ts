@@ -1,7 +1,11 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { handleCalendarSync, handleCalendarSyncHttpRequest } from "./index.ts";
 import type { GoogleCalendarClient } from "./google_calendar_client.ts";
-import type { CalendarSyncCard, CalendarSyncRequest } from "./types.ts";
+import type {
+  CalendarSyncCard,
+  CalendarSyncContext,
+  CalendarSyncRequest,
+} from "./types.ts";
 
 const baseCard: CalendarSyncCard = {
   id: "card-1",
@@ -11,6 +15,17 @@ const baseCard: CalendarSyncCard = {
   endsAt: "2026-05-19T11:00:00.000Z",
   googleCalendarId: "primary",
 };
+
+const syncContext: CalendarSyncContext = { userId: "user-1" };
+
+function authorizationHeader(userId = "user-1"): string {
+  const encode = (value: unknown) =>
+    btoa(JSON.stringify(value))
+      .replaceAll("=", "")
+      .replaceAll("+", "-")
+      .replaceAll("/", "_");
+  return `Bearer ${encode({ alg: "none" })}.${encode({ sub: userId })}.`;
+}
 
 function recordingGoogleClient(calls: string[]): GoogleCalendarClient {
   return {
@@ -110,6 +125,31 @@ Deno.test("delete calls Google and returns the existing google event id", async 
     ok: true,
     googleEventId: "google-existing-1",
   });
+});
+
+Deno.test("passes authenticated user context to Google client", async () => {
+  const contexts: CalendarSyncContext[] = [];
+
+  await handleCalendarSync(
+    {
+      operation: "create",
+      card: baseCard,
+    },
+    {
+      createEvent: async (_card, context) => {
+        contexts.push(context);
+        return {
+          id: "google-created-1",
+          updated: "2026-05-19T10:01:00.000Z",
+        };
+      },
+      updateEvent: async () => ({ id: "unused", updated: "unused" }),
+      deleteEvent: async () => undefined,
+    },
+    syncContext,
+  );
+
+  assertEquals(contexts, [syncContext]);
 });
 
 Deno.test("invalid operation returns error and does not call Google", async () => {
@@ -280,9 +320,39 @@ Deno.test("http handler rejects non-post requests", async () => {
   );
 
   assertEquals(response.status, 405);
+  assertEquals(response.headers.get("access-control-allow-origin"), "*");
   assertEquals(await response.json(), {
     ok: false,
     errorMessage: "POST required",
+  });
+});
+
+Deno.test("http handler accepts preflight requests", async () => {
+  const response = await handleCalendarSyncHttpRequest(
+    new Request("http://localhost/calendar-sync", { method: "OPTIONS" }),
+  );
+
+  assertEquals(response.status, 204);
+  assertEquals(response.headers.get("access-control-allow-origin"), "*");
+  assertEquals(
+    response.headers.get("access-control-allow-methods"),
+    "POST, OPTIONS",
+  );
+});
+
+Deno.test("http handler requires an authenticated user", async () => {
+  const response = await handleCalendarSyncHttpRequest(
+    new Request("http://localhost/calendar-sync", {
+      method: "POST",
+      body: JSON.stringify({ operation: "create", card: baseCard }),
+    }),
+  );
+
+  assertEquals(response.status, 401);
+  assertEquals(response.headers.get("access-control-allow-origin"), "*");
+  assertEquals(await response.json(), {
+    ok: false,
+    errorMessage: "Authenticated user is required",
   });
 });
 
@@ -290,6 +360,7 @@ Deno.test("http handler rejects invalid json bodies", async () => {
   const response = await handleCalendarSyncHttpRequest(
     new Request("http://localhost/calendar-sync", {
       method: "POST",
+      headers: { authorization: authorizationHeader() },
       body: "{",
     }),
   );
@@ -302,22 +373,28 @@ Deno.test("http handler rejects invalid json bodies", async () => {
 });
 
 Deno.test("http handler invokes the sync contract", async () => {
+  const contexts: CalendarSyncContext[] = [];
   const response = await handleCalendarSyncHttpRequest(
     new Request("http://localhost/calendar-sync", {
       method: "POST",
+      headers: { authorization: authorizationHeader("user-http") },
       body: JSON.stringify({ operation: "create", card: baseCard }),
     }),
     {
-      createEvent: async () => ({
-        id: "google-created-1",
-        updated: "2026-05-19T10:01:00.000Z",
-      }),
+      createEvent: async (_card, context) => {
+        contexts.push(context);
+        return {
+          id: "google-created-1",
+          updated: "2026-05-19T10:01:00.000Z",
+        };
+      },
       updateEvent: async () => ({ id: "unused", updated: "unused" }),
       deleteEvent: async () => undefined,
     },
   );
 
   assertEquals(response.status, 200);
+  assertEquals(contexts, [{ userId: "user-http" }]);
   assertEquals(await response.json(), {
     ok: true,
     googleEventId: "google-created-1",
@@ -329,6 +406,7 @@ Deno.test("http handler default client reports missing Google binding", async ()
   const response = await handleCalendarSyncHttpRequest(
     new Request("http://localhost/calendar-sync", {
       method: "POST",
+      headers: { authorization: authorizationHeader() },
       body: JSON.stringify({ operation: "create", card: baseCard }),
     }),
   );

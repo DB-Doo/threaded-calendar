@@ -15,6 +15,10 @@ export type CalendarSyncRequest = {
   card: CalendarSyncCard;
 };
 
+export type CalendarSyncContext = {
+  userId: string;
+};
+
 export type CalendarSyncResponse = {
   ok: boolean;
   googleEventId?: string;
