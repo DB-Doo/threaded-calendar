@@ -6,20 +6,43 @@ export async function handleCalendarSync(
   google: GoogleCalendarClient,
 ): Promise<CalendarSyncResponse> {
   try {
-    if (request.operation === "create") {
-      const result = await google.createEvent(request.card);
-      return { ok: true, googleEventId: result.id, updated: result.updated };
+    switch (request.operation) {
+      case "create": {
+        const result = await google.createEvent(request.card);
+        return { ok: true, googleEventId: result.id, updated: result.updated };
+      }
+      case "update": {
+        if (!request.card.googleEventId) {
+          return {
+            ok: false,
+            errorMessage: "googleEventId is required for update",
+          };
+        }
+        const result = await google.updateEvent(request.card);
+        return { ok: true, googleEventId: result.id, updated: result.updated };
+      }
+      case "delete": {
+        if (!request.card.googleEventId) {
+          return {
+            ok: false,
+            errorMessage: "googleEventId is required for delete",
+          };
+        }
+        await google.deleteEvent(request.card);
+        return { ok: true, googleEventId: request.card.googleEventId };
+      }
+      default:
+        return {
+          ok: false,
+          errorMessage: "Unsupported calendar operation",
+        };
     }
-    if (request.operation === "update") {
-      const result = await google.updateEvent(request.card);
-      return { ok: true, googleEventId: result.id, updated: result.updated };
-    }
-    await google.deleteEvent(request.card);
-    return { ok: true, googleEventId: request.card.googleEventId };
   } catch (error) {
     return {
       ok: false,
-      errorMessage: error instanceof Error ? error.message : "Calendar sync failed",
+      errorMessage: error instanceof Error
+        ? error.message
+        : "Calendar sync failed",
     };
   }
 }
@@ -27,7 +50,9 @@ export async function handleCalendarSync(
 if (import.meta.main) {
   Deno.serve(async (request) => {
     if (request.method !== "POST") {
-      return Response.json({ ok: false, errorMessage: "POST required" }, { status: 405 });
+      return Response.json({ ok: false, errorMessage: "POST required" }, {
+        status: 405,
+      });
     }
 
     return Response.json({

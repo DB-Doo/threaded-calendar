@@ -1,6 +1,7 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { handleCalendarSync } from "./index.ts";
-import type { CalendarSyncCard } from "./types.ts";
+import type { GoogleCalendarClient } from "./google_calendar_client.ts";
+import type { CalendarSyncCard, CalendarSyncRequest } from "./types.ts";
 
 const baseCard: CalendarSyncCard = {
   id: "card-1",
@@ -10,6 +11,22 @@ const baseCard: CalendarSyncCard = {
   endsAt: "2026-05-19T11:00:00.000Z",
   googleCalendarId: "primary",
 };
+
+function recordingGoogleClient(calls: string[]): GoogleCalendarClient {
+  return {
+    createEvent: async () => {
+      calls.push("create");
+      return { id: "unused", updated: "unused" };
+    },
+    updateEvent: async () => {
+      calls.push("update");
+      return { id: "unused", updated: "unused" };
+    },
+    deleteEvent: async () => {
+      calls.push("delete");
+    },
+  };
+}
 
 Deno.test("create writes to Google and returns event mapping", async () => {
   const createCalls: CalendarSyncCard[] = [];
@@ -92,6 +109,75 @@ Deno.test("delete calls Google and returns the existing google event id", async 
   assertEquals(response, {
     ok: true,
     googleEventId: "google-existing-1",
+  });
+});
+
+Deno.test("invalid operation returns error and does not call Google", async () => {
+  const calls: string[] = [];
+
+  const response = await handleCalendarSync(
+    {
+      operation: "sync",
+      card: { ...baseCard, googleEventId: "google-existing-1" },
+    } as unknown as CalendarSyncRequest,
+    recordingGoogleClient(calls),
+  );
+
+  assertEquals(calls, []);
+  assertEquals(response, {
+    ok: false,
+    errorMessage: "Unsupported calendar operation",
+  });
+});
+
+Deno.test("missing operation returns error and does not call Google", async () => {
+  const calls: string[] = [];
+
+  const response = await handleCalendarSync(
+    { card: baseCard } as unknown as CalendarSyncRequest,
+    recordingGoogleClient(calls),
+  );
+
+  assertEquals(calls, []);
+  assertEquals(response, {
+    ok: false,
+    errorMessage: "Unsupported calendar operation",
+  });
+});
+
+Deno.test("update without googleEventId returns error and does not call Google", async () => {
+  const calls: string[] = [];
+
+  const response = await handleCalendarSync(
+    {
+      operation: "update",
+      card: baseCard,
+    },
+    recordingGoogleClient(calls),
+  );
+
+  assertEquals(calls, []);
+  assertEquals(response, {
+    ok: false,
+    errorMessage: "googleEventId is required for update",
+  });
+});
+
+Deno.test("delete with empty googleEventId returns error and does not call Google", async () => {
+  const calls: string[] = [];
+
+  const response = await handleCalendarSync(
+    {
+      operation: "delete",
+      card: { ...baseCard, googleEventId: "" },
+    },
+    recordingGoogleClient(calls),
+  );
+
+  assertEquals(calls, []);
+  assertEquals(response, {
+    ok: false,
+    errorMessage: "googleEventId is required for delete",
   });
 });
 
