@@ -28,7 +28,10 @@ final class SupabaseCalendarMapper {
       kind: TimelineCardKind.values.byName(row['kind'] as String),
       start: DateTime.parse(row['starts_at'] as String).toUtc(),
       end: DateTime.parse(row['ends_at'] as String).toUtc(),
-      syncStatus: _syncStatus(row['sync_status'] as String),
+      syncStatus: _syncStatus(
+        row['sync_status'] as String,
+        row['sync_message'] as String?,
+      ),
       googleCalendarId: row['google_calendar_id'] as String?,
       googleEventId: row['google_event_id'] as String?,
     );
@@ -53,17 +56,20 @@ final class SupabaseCalendarMapper {
       'starts_at': card.start.toUtc().toIso8601String(),
       'ends_at': card.end.toUtc().toIso8601String(),
       'sync_status': _syncStatusName(card.syncStatus),
+      'sync_message': _syncStatusMessage(card.syncStatus),
       'google_calendar_id': card.googleCalendarId,
       'google_event_id': card.googleEventId,
     };
   }
 
-  static SyncStatus _syncStatus(String value) {
+  static SyncStatus _syncStatus(String value, String? message) {
     return switch (value) {
       'synced' => const SyncStatus.synced(),
-      'pending' => const SyncStatus.pending('remote write'),
-      'failed' => const SyncStatus.failed('Sync failed'),
-      'conflict' => const SyncStatus.conflict('Conflict needs review'),
+      'pending' => SyncStatus.pending(_messageOr(message, 'remote write')),
+      'failed' => SyncStatus.failed(_messageOr(message, 'Sync failed')),
+      'conflict' => SyncStatus.conflict(
+        _messageOr(message, 'Conflict needs review'),
+      ),
       _ => throw FormatException('Unknown sync_status value: $value', value),
     };
   }
@@ -75,6 +81,20 @@ final class SupabaseCalendarMapper {
       ConflictSyncStatus() => 'conflict',
       SyncedStatus() => 'synced',
     };
+  }
+
+  static String? _syncStatusMessage(SyncStatus status) {
+    return switch (status) {
+      PendingSyncStatus(:final operation) => operation,
+      FailedSyncStatus(:final message) => message,
+      ConflictSyncStatus(:final message) => message,
+      SyncedStatus() => null,
+    };
+  }
+
+  static String _messageOr(String? value, String fallback) {
+    final message = value?.trim();
+    return message == null || message.isEmpty ? fallback : message;
   }
 
   static Color _colorFromHex(String value) {
@@ -90,22 +110,27 @@ final class SupabaseCalendarMapper {
 }
 
 final class SupabaseCalendarRepository implements CalendarRepository {
-  SupabaseCalendarRepository(this._client);
+  SupabaseCalendarRepository(SupabaseClient client)
+    : this.withGateway(SupabaseCalendarClientGateway(client));
+
+  SupabaseCalendarRepository.withGateway(this._gateway);
 
   static const _calendarSyncFunctionName = 'calendar-sync';
   static const _primaryCalendarId = 'primary';
   static const _googleWriteFailureMessage = 'Google Calendar write failed';
+  static const _missingGoogleEventIdMessage =
+      'Google Calendar response missing event id';
 
-  final SupabaseClient _client;
+  final SupabaseCalendarGateway _gateway;
 
   String get _ownerId {
-    final user = _client.auth.currentUser;
-    if (user == null) {
+    final userId = _gateway.currentUserId;
+    if (userId == null) {
       throw StateError(
         'Google sign-in is required before calendar data can sync.',
       );
     }
-    return user.id;
+    return userId;
   }
 
   @override
@@ -116,23 +141,13 @@ final class SupabaseCalendarRepository implements CalendarRepository {
     final startFilter = weekStart.toIso8601String();
     final endFilter = weekEnd.toIso8601String();
 
-    final threadRows = await _client
-        .from('calendar_threads')
-        .select()
-        .eq('owner_id', ownerId)
-        .order('created_at', ascending: true);
-    final cardRows = await _client
-        .from('timeline_cards')
-        .select()
-        .eq('owner_id', ownerId)
-        .gte('starts_at', startFilter)
-        .lt('starts_at', endFilter)
-        .order('starts_at', ascending: true);
-    final dependencyRows = await _client
-        .from('dependency_links')
-        .select()
-        .eq('owner_id', ownerId)
-        .order('created_at', ascending: true);
+    final threadRows = await _gateway.loadThreadRows(ownerId);
+    final cardRows = await _gateway.loadCardRows(
+      ownerId: ownerId,
+      startsAt: startFilter,
+      endsBefore: endFilter,
+    );
+    final dependencyRows = await _gateway.loadDependencyRows(ownerId);
 
     return CalendarSnapshot(
       visibleDate: visibleDate,
@@ -151,26 +166,49 @@ final class SupabaseCalendarRepository implements CalendarRepository {
   @override
   Future<TimelineCard> createCard(TimelineCard card) async {
     final ownerId = _ownerId;
-    final syncedCard = await _writeGoogle(operation: 'create', card: card);
-    final row = await _client
-        .from('timeline_cards')
-        .insert(SupabaseCalendarMapper.cardToRow(syncedCard, ownerId))
-        .select()
-        .single();
+    final pendingCard = card.copyWith(
+      googleCalendarId: card.googleCalendarId ?? _primaryCalendarId,
+      syncStatus: const SyncStatus.pending('create'),
+    );
+    final insertedRow = await _gateway.insertCard(
+      SupabaseCalendarMapper.cardToRow(pendingCard, ownerId),
+    );
+    final insertedCard = SupabaseCalendarMapper.cardFromRow(insertedRow);
+    final syncedCard = await _writeGoogle(
+      operation: 'create',
+      card: insertedCard,
+    );
+    final row = await _gateway.updateCard(
+      id: insertedCard.id,
+      ownerId: ownerId,
+      row: SupabaseCalendarMapper.cardToRow(syncedCard, ownerId),
+    );
     return SupabaseCalendarMapper.cardFromRow(row);
   }
 
   @override
   Future<TimelineCard> updateCard(TimelineCard card) async {
     final ownerId = _ownerId;
-    final syncedCard = await _writeGoogle(operation: 'update', card: card);
-    final row = await _client
-        .from('timeline_cards')
-        .update(SupabaseCalendarMapper.cardToRow(syncedCard, ownerId))
-        .eq('id', syncedCard.id)
-        .eq('owner_id', ownerId)
-        .select()
-        .single();
+    final existingCard = await _loadCard(cardId: card.id, ownerId: ownerId);
+    final pendingCard = card.copyWith(
+      googleCalendarId: card.googleCalendarId ?? existingCard.googleCalendarId,
+      googleEventId: card.googleEventId ?? existingCard.googleEventId,
+      syncStatus: const SyncStatus.pending('update'),
+    );
+    await _gateway.updateCard(
+      id: pendingCard.id,
+      ownerId: ownerId,
+      row: SupabaseCalendarMapper.cardToRow(pendingCard, ownerId),
+    );
+    final syncedCard = await _writeGoogle(
+      operation: 'update',
+      card: pendingCard,
+    );
+    final row = await _gateway.updateCard(
+      id: syncedCard.id,
+      ownerId: ownerId,
+      row: SupabaseCalendarMapper.cardToRow(syncedCard, ownerId),
+    );
     return SupabaseCalendarMapper.cardFromRow(row);
   }
 
@@ -190,33 +228,35 @@ final class SupabaseCalendarRepository implements CalendarRepository {
     final ownerId = _ownerId;
     final card = await _loadCard(cardId: cardId, ownerId: ownerId);
     if (card.googleEventId?.trim().isNotEmpty == true) {
-      final syncedCard = await _writeGoogle(operation: 'delete', card: card);
+      final pendingCard = card.copyWith(
+        syncStatus: const SyncStatus.pending('delete'),
+      );
+      await _gateway.updateCard(
+        id: cardId,
+        ownerId: ownerId,
+        row: SupabaseCalendarMapper.cardToRow(pendingCard, ownerId),
+      );
+      final syncedCard = await _writeGoogle(
+        operation: 'delete',
+        card: pendingCard,
+      );
       if (syncedCard.syncStatus.isFailed) {
-        await _client
-            .from('timeline_cards')
-            .update(SupabaseCalendarMapper.cardToRow(syncedCard, ownerId))
-            .eq('id', cardId)
-            .eq('owner_id', ownerId);
+        await _gateway.updateCard(
+          id: cardId,
+          ownerId: ownerId,
+          row: SupabaseCalendarMapper.cardToRow(syncedCard, ownerId),
+        );
         return;
       }
     }
-    await _client
-        .from('timeline_cards')
-        .delete()
-        .eq('id', cardId)
-        .eq('owner_id', ownerId);
+    await _gateway.deleteCard(id: cardId, ownerId: ownerId);
   }
 
   Future<TimelineCard> _loadCard({
     required String cardId,
     required String ownerId,
   }) async {
-    final row = await _client
-        .from('timeline_cards')
-        .select()
-        .eq('id', cardId)
-        .eq('owner_id', ownerId)
-        .single();
+    final row = await _gateway.loadCard(cardId: cardId, ownerId: ownerId);
     return SupabaseCalendarMapper.cardFromRow(row);
   }
 
@@ -224,11 +264,10 @@ final class SupabaseCalendarRepository implements CalendarRepository {
     required String operation,
     required TimelineCard card,
   }) async {
-    final response = await _client.functions.invoke(
+    final data = await _gateway.invokeFunction(
       _calendarSyncFunctionName,
       body: {'operation': operation, 'card': _calendarSyncCard(card)},
     );
-    final data = response.data;
     if (data is! Map || data['ok'] != true) {
       final message = data is Map ? data['errorMessage'] : null;
       return card.copyWith(
@@ -241,9 +280,16 @@ final class SupabaseCalendarRepository implements CalendarRepository {
     }
 
     final googleEventId = data['googleEventId'];
+    if (_requiresGoogleEventId(operation) &&
+        (googleEventId is! String || googleEventId.trim().isEmpty)) {
+      return card.copyWith(
+        syncStatus: const SyncStatus.failed(_missingGoogleEventIdMessage),
+      );
+    }
+
     return card.copyWith(
-      googleEventId: googleEventId is String && googleEventId.isNotEmpty
-          ? googleEventId
+      googleEventId: googleEventId is String && googleEventId.trim().isNotEmpty
+          ? googleEventId.trim()
           : card.googleEventId,
       syncStatus: const SyncStatus.synced(),
     );
@@ -268,5 +314,157 @@ final class SupabaseCalendarRepository implements CalendarRepository {
       visibleDate.day,
     );
     return date.subtract(Duration(days: date.weekday - DateTime.monday));
+  }
+
+  static bool _requiresGoogleEventId(String operation) {
+    return operation == 'create' || operation == 'update';
+  }
+}
+
+abstract interface class SupabaseCalendarGateway {
+  String? get currentUserId;
+
+  Future<List<Map<String, dynamic>>> loadThreadRows(String ownerId);
+
+  Future<List<Map<String, dynamic>>> loadCardRows({
+    required String ownerId,
+    required String startsAt,
+    required String endsBefore,
+  });
+
+  Future<List<Map<String, dynamic>>> loadDependencyRows(String ownerId);
+
+  Future<Map<String, dynamic>> loadCard({
+    required String cardId,
+    required String ownerId,
+  });
+
+  Future<Map<String, dynamic>> insertCard(Map<String, dynamic> row);
+
+  Future<Map<String, dynamic>> updateCard({
+    required String id,
+    required String ownerId,
+    required Map<String, dynamic> row,
+  });
+
+  Future<void> deleteCard({required String id, required String ownerId});
+
+  Future<Object?> invokeFunction(
+    String name, {
+    required Map<String, dynamic> body,
+  });
+}
+
+final class SupabaseCalendarClientGateway implements SupabaseCalendarGateway {
+  SupabaseCalendarClientGateway(this._client);
+
+  final SupabaseClient _client;
+
+  @override
+  String? get currentUserId => _client.auth.currentUser?.id;
+
+  @override
+  Future<List<Map<String, dynamic>>> loadThreadRows(String ownerId) async {
+    final rows = await _client
+        .from('calendar_threads')
+        .select()
+        .eq('owner_id', ownerId)
+        .order('created_at', ascending: true);
+    return _rows(rows);
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> loadCardRows({
+    required String ownerId,
+    required String startsAt,
+    required String endsBefore,
+  }) async {
+    final rows = await _client
+        .from('timeline_cards')
+        .select()
+        .eq('owner_id', ownerId)
+        .gte('starts_at', startsAt)
+        .lt('starts_at', endsBefore)
+        .order('starts_at', ascending: true);
+    return _rows(rows);
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> loadDependencyRows(String ownerId) async {
+    final rows = await _client
+        .from('dependency_links')
+        .select()
+        .eq('owner_id', ownerId)
+        .order('created_at', ascending: true);
+    return _rows(rows);
+  }
+
+  @override
+  Future<Map<String, dynamic>> loadCard({
+    required String cardId,
+    required String ownerId,
+  }) async {
+    final row = await _client
+        .from('timeline_cards')
+        .select()
+        .eq('id', cardId)
+        .eq('owner_id', ownerId)
+        .single();
+    return _row(row);
+  }
+
+  @override
+  Future<Map<String, dynamic>> insertCard(Map<String, dynamic> row) async {
+    final inserted = await _client
+        .from('timeline_cards')
+        .insert(row)
+        .select()
+        .single();
+    return _row(inserted);
+  }
+
+  @override
+  Future<Map<String, dynamic>> updateCard({
+    required String id,
+    required String ownerId,
+    required Map<String, dynamic> row,
+  }) async {
+    final updated = await _client
+        .from('timeline_cards')
+        .update(row)
+        .eq('id', id)
+        .eq('owner_id', ownerId)
+        .select()
+        .single();
+    return _row(updated);
+  }
+
+  @override
+  Future<void> deleteCard({required String id, required String ownerId}) async {
+    await _client
+        .from('timeline_cards')
+        .delete()
+        .eq('id', id)
+        .eq('owner_id', ownerId);
+  }
+
+  @override
+  Future<Object?> invokeFunction(
+    String name, {
+    required Map<String, dynamic> body,
+  }) async {
+    final response = await _client.functions.invoke(name, body: body);
+    return response.data;
+  }
+
+  static List<Map<String, dynamic>> _rows(Object? rows) {
+    return [
+      for (final row in rows as List<Object?>)
+        Map<String, dynamic>.from(row as Map),
+    ];
+  }
+
+  static Map<String, dynamic> _row(Object? row) {
+    return Map<String, dynamic>.from(row as Map);
   }
 }

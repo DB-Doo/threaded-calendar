@@ -21,6 +21,7 @@ create table public.timeline_cards (
   starts_at timestamptz not null,
   ends_at timestamptz not null,
   sync_status text not null default 'synced' check (sync_status in ('synced', 'pending', 'failed', 'conflict')),
+  sync_message text,
   google_calendar_id text,
   google_event_id text,
   created_at timestamptz not null default now(),

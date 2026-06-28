@@ -1,5 +1,5 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { handleCalendarSync } from "./index.ts";
+import { handleCalendarSync, handleCalendarSyncHttpRequest } from "./index.ts";
 import type { GoogleCalendarClient } from "./google_calendar_client.ts";
 import type { CalendarSyncCard, CalendarSyncRequest } from "./types.ts";
 
@@ -271,5 +271,71 @@ Deno.test("thrown non-Error returns ok false with Calendar sync failed", async (
   assertEquals(response, {
     ok: false,
     errorMessage: "Calendar sync failed",
+  });
+});
+
+Deno.test("http handler rejects non-post requests", async () => {
+  const response = await handleCalendarSyncHttpRequest(
+    new Request("http://localhost/calendar-sync"),
+  );
+
+  assertEquals(response.status, 405);
+  assertEquals(await response.json(), {
+    ok: false,
+    errorMessage: "POST required",
+  });
+});
+
+Deno.test("http handler rejects invalid json bodies", async () => {
+  const response = await handleCalendarSyncHttpRequest(
+    new Request("http://localhost/calendar-sync", {
+      method: "POST",
+      body: "{",
+    }),
+  );
+
+  assertEquals(response.status, 400);
+  assertEquals(await response.json(), {
+    ok: false,
+    errorMessage: "Invalid JSON body",
+  });
+});
+
+Deno.test("http handler invokes the sync contract", async () => {
+  const response = await handleCalendarSyncHttpRequest(
+    new Request("http://localhost/calendar-sync", {
+      method: "POST",
+      body: JSON.stringify({ operation: "create", card: baseCard }),
+    }),
+    {
+      createEvent: async () => ({
+        id: "google-created-1",
+        updated: "2026-05-19T10:01:00.000Z",
+      }),
+      updateEvent: async () => ({ id: "unused", updated: "unused" }),
+      deleteEvent: async () => undefined,
+    },
+  );
+
+  assertEquals(response.status, 200);
+  assertEquals(await response.json(), {
+    ok: true,
+    googleEventId: "google-created-1",
+    updated: "2026-05-19T10:01:00.000Z",
+  });
+});
+
+Deno.test("http handler default client reports missing Google binding", async () => {
+  const response = await handleCalendarSyncHttpRequest(
+    new Request("http://localhost/calendar-sync", {
+      method: "POST",
+      body: JSON.stringify({ operation: "create", card: baseCard }),
+    }),
+  );
+
+  assertEquals(response.status, 200);
+  assertEquals(await response.json(), {
+    ok: false,
+    errorMessage: "Google Calendar client binding is missing",
   });
 });

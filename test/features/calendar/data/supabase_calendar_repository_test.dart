@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:threaded_calendar/features/calendar/data/supabase_calendar_repository.dart';
 import 'package:threaded_calendar/features/calendar/domain/calendar_models.dart';
 
@@ -71,6 +72,31 @@ void main() {
 
       expect(card.syncStatus, value);
     }
+  });
+
+  test('card row preserves persisted failed sync message', () {
+    final card = SupabaseCalendarMapper.cardFromRow({
+      'id': 'card-failed',
+      'thread_id': 'thread-1',
+      'title': 'Supplier quote',
+      'notes': null,
+      'kind': 'event',
+      'starts_at': '2026-05-19T10:00:00.000Z',
+      'ends_at': '2026-05-19T11:00:00.000Z',
+      'sync_status': 'failed',
+      'sync_message': 'Google quota exceeded',
+      'google_calendar_id': null,
+      'google_event_id': null,
+    });
+
+    expect(
+      card.syncStatus,
+      isA<FailedSyncStatus>().having(
+        (status) => status.message,
+        'message',
+        'Google quota exceeded',
+      ),
+    );
   });
 
   test('card row rejects unknown sync status', () {
@@ -152,6 +178,7 @@ void main() {
     expect(row['starts_at'], '2026-05-19T10:00:00.000Z');
     expect(row['ends_at'], '2026-05-19T11:00:00.000Z');
     expect(row['sync_status'], 'pending');
+    expect(row['sync_message'], 'create');
     expect(row['google_calendar_id'], 'primary');
     expect(row['google_event_id'], 'google-1');
   });
@@ -174,6 +201,16 @@ void main() {
     }
   });
 
+  test('card maps failed sync message to row', () {
+    final row = SupabaseCalendarMapper.cardToRow(
+      _cardWithSyncStatus(const SyncStatus.failed('Google quota exceeded')),
+      'owner-1',
+    );
+
+    expect(row['sync_status'], 'failed');
+    expect(row['sync_message'], 'Google quota exceeded');
+  });
+
   test('thread row rejects malformed color', () {
     for (final color in ['#12345', '1234567', '#GGGGGG']) {
       expect(
@@ -193,6 +230,164 @@ void main() {
       );
     }
   });
+
+  test('repository loadWeek scopes rows to owner and visible week', () async {
+    final gateway = _FakeSupabaseCalendarGateway();
+    final repository = SupabaseCalendarRepository.withGateway(gateway);
+
+    final snapshot = await repository.loadWeek(DateTime.utc(2026, 5, 22));
+
+    expect(snapshot.threads.single.id, 'thread-1');
+    expect(snapshot.cards.single.id, 'card-1');
+    expect(gateway.loadedThreadsForOwner, 'owner-1');
+    expect(gateway.loadedCardsForOwner, 'owner-1');
+    expect(gateway.loadedDependenciesForOwner, 'owner-1');
+    expect(gateway.loadedCardsStartsAt, '2026-05-18T00:00:00.000Z');
+    expect(gateway.loadedCardsEndsBefore, '2026-05-25T00:00:00.000Z');
+  });
+
+  test('repository requires a signed-in user', () {
+    final gateway = _FakeSupabaseCalendarGateway()..currentUserId = null;
+    final repository = SupabaseCalendarRepository.withGateway(gateway);
+
+    expect(
+      repository.loadWeek(DateTime.utc(2026, 5, 22)),
+      throwsA(isA<StateError>()),
+    );
+  });
+
+  test('create persists pending row before Google sync result', () async {
+    final gateway = _FakeSupabaseCalendarGateway()
+      ..syncResponse = {
+        'ok': true,
+        'googleEventId': 'google-created-1',
+        'updated': '2026-05-19T10:01:00.000Z',
+      };
+    final repository = SupabaseCalendarRepository.withGateway(gateway);
+
+    final created = await repository.createCard(_unsyncedCard());
+
+    expect(gateway.insertedCards.single['sync_status'], 'pending');
+    expect(gateway.insertedCards.single['sync_message'], 'create');
+    expect(gateway.insertedCards.single['google_calendar_id'], 'primary');
+    expect(gateway.syncBodies.single, {
+      'operation': 'create',
+      'card': {
+        'id': 'card-new',
+        'threadId': 'thread-1',
+        'title': 'Supplier quote',
+        'startsAt': '2026-05-19T10:00:00.000Z',
+        'endsAt': '2026-05-19T11:00:00.000Z',
+        'googleCalendarId': 'primary',
+        'googleEventId': null,
+      },
+    });
+    expect(gateway.updatedCards.last.row['sync_status'], 'synced');
+    expect(gateway.updatedCards.last.row['sync_message'], isNull);
+    expect(created.googleEventId, 'google-created-1');
+    expect(created.syncStatus, isA<SyncedStatus>());
+  });
+
+  test('create persists failed sync message from function response', () async {
+    final gateway = _FakeSupabaseCalendarGateway()
+      ..syncResponse = {'ok': false, 'errorMessage': 'Google quota exceeded'};
+    final repository = SupabaseCalendarRepository.withGateway(gateway);
+
+    final created = await repository.createCard(_unsyncedCard());
+
+    expect(gateway.updatedCards.last.row['sync_status'], 'failed');
+    expect(
+      gateway.updatedCards.last.row['sync_message'],
+      'Google quota exceeded',
+    );
+    expect(
+      created.syncStatus,
+      isA<FailedSyncStatus>().having(
+        (status) => status.message,
+        'message',
+        'Google quota exceeded',
+      ),
+    );
+  });
+
+  test('create persists failed sync message from function exception', () async {
+    final gateway = _FakeSupabaseCalendarGateway()
+      ..syncError = const FunctionException(
+        status: 503,
+        details: {'errorMessage': 'Google temporarily unavailable'},
+        reasonPhrase: 'Service Unavailable',
+      );
+    final repository = SupabaseCalendarRepository.withGateway(gateway);
+
+    final created = await repository.createCard(_unsyncedCard());
+
+    expect(gateway.updatedCards.last.row['sync_status'], 'failed');
+    expect(
+      gateway.updatedCards.last.row['sync_message'],
+      'Google temporarily unavailable',
+    );
+    expect(
+      created.syncStatus,
+      isA<FailedSyncStatus>().having(
+        (status) => status.message,
+        'message',
+        'Google temporarily unavailable',
+      ),
+    );
+  });
+
+  test('create treats missing Google event id as failed sync', () async {
+    final gateway = _FakeSupabaseCalendarGateway()
+      ..syncResponse = {'ok': true, 'updated': '2026-05-19T10:01:00.000Z'};
+    final repository = SupabaseCalendarRepository.withGateway(gateway);
+
+    final created = await repository.createCard(_unsyncedCard());
+
+    expect(gateway.updatedCards.last.row['sync_status'], 'failed');
+    expect(
+      created.syncStatus,
+      isA<FailedSyncStatus>().having(
+        (status) => status.message,
+        'message',
+        'Google Calendar response missing event id',
+      ),
+    );
+  });
+
+  test('update validates owner row before Google sync', () async {
+    final gateway = _FakeSupabaseCalendarGateway()
+      ..syncResponse = {
+        'ok': true,
+        'googleEventId': 'google-existing-1',
+        'updated': '2026-05-19T10:02:00.000Z',
+      };
+    final repository = SupabaseCalendarRepository.withGateway(gateway);
+
+    await repository.updateCard(_existingCard().copyWith(title: 'Updated'));
+
+    expect(gateway.loadedCardIds, ['card-1']);
+    expect(gateway.updatedCards.first.row['sync_status'], 'pending');
+    expect(gateway.updatedCards.first.row['sync_message'], 'update');
+    expect(
+      gateway.syncBodies.single['card']['googleEventId'],
+      'google-existing-1',
+    );
+    expect(gateway.updatedCards.last.row['sync_status'], 'synced');
+  });
+
+  test('delete failure preserves local row with failed status', () async {
+    final gateway = _FakeSupabaseCalendarGateway()
+      ..syncResponse = {'ok': false, 'errorMessage': 'Delete denied'};
+    final repository = SupabaseCalendarRepository.withGateway(gateway);
+
+    await repository.deleteCard('card-1');
+
+    expect(gateway.deletedCards, isEmpty);
+    expect(gateway.updatedCards.first.row['sync_status'], 'pending');
+    expect(gateway.updatedCards.first.row['sync_message'], 'delete');
+    expect(gateway.updatedCards.last.row['sync_status'], 'failed');
+    expect(gateway.updatedCards.last.row['sync_message'], 'Delete denied');
+  });
 }
 
 TimelineCard _cardWithSyncStatus(SyncStatus syncStatus) {
@@ -205,4 +400,156 @@ TimelineCard _cardWithSyncStatus(SyncStatus syncStatus) {
     end: DateTime.utc(2026, 5, 19, 11),
     syncStatus: syncStatus,
   );
+}
+
+TimelineCard _unsyncedCard() {
+  return TimelineCard(
+    id: 'card-new',
+    threadId: 'thread-1',
+    title: 'Supplier quote',
+    kind: TimelineCardKind.event,
+    start: DateTime.utc(2026, 5, 19, 10),
+    end: DateTime.utc(2026, 5, 19, 11),
+    syncStatus: const SyncStatus.synced(),
+  );
+}
+
+TimelineCard _existingCard() {
+  return TimelineCard(
+    id: 'card-1',
+    threadId: 'thread-1',
+    title: 'Supplier quote',
+    kind: TimelineCardKind.event,
+    start: DateTime.utc(2026, 5, 19, 10),
+    end: DateTime.utc(2026, 5, 19, 11),
+    googleCalendarId: 'primary',
+    googleEventId: 'google-existing-1',
+    syncStatus: const SyncStatus.synced(),
+  );
+}
+
+Map<String, dynamic> _threadRow() {
+  return {
+    'id': 'thread-1',
+    'name': 'Wheat export',
+    'thread_group': 'Company work',
+    'color': '#7C3AED',
+  };
+}
+
+Map<String, dynamic> _cardRow(TimelineCard card) {
+  return SupabaseCalendarMapper.cardToRow(card, 'owner-1');
+}
+
+final class _UpdatedCardCall {
+  const _UpdatedCardCall({
+    required this.id,
+    required this.ownerId,
+    required this.row,
+  });
+
+  final String id;
+  final String ownerId;
+  final Map<String, dynamic> row;
+}
+
+final class _FakeSupabaseCalendarGateway implements SupabaseCalendarGateway {
+  _FakeSupabaseCalendarGateway() {
+    cards['card-1'] = _cardRow(_existingCard());
+  }
+
+  @override
+  String? currentUserId = 'owner-1';
+
+  Object? syncResponse = {
+    'ok': true,
+    'googleEventId': 'google-existing-1',
+    'updated': '2026-05-19T10:01:00.000Z',
+  };
+  Object? syncError;
+
+  final cards = <String, Map<String, dynamic>>{};
+  final insertedCards = <Map<String, dynamic>>[];
+  final updatedCards = <_UpdatedCardCall>[];
+  final deletedCards = <String>[];
+  final syncBodies = <Map<String, dynamic>>[];
+  final loadedCardIds = <String>[];
+
+  String? loadedThreadsForOwner;
+  String? loadedCardsForOwner;
+  String? loadedCardsStartsAt;
+  String? loadedCardsEndsBefore;
+  String? loadedDependenciesForOwner;
+
+  @override
+  Future<List<Map<String, dynamic>>> loadThreadRows(String ownerId) async {
+    loadedThreadsForOwner = ownerId;
+    return [_threadRow()];
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> loadCardRows({
+    required String ownerId,
+    required String startsAt,
+    required String endsBefore,
+  }) async {
+    loadedCardsForOwner = ownerId;
+    loadedCardsStartsAt = startsAt;
+    loadedCardsEndsBefore = endsBefore;
+    return [Map<String, dynamic>.from(cards['card-1']!)];
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> loadDependencyRows(String ownerId) async {
+    loadedDependenciesForOwner = ownerId;
+    return const [];
+  }
+
+  @override
+  Future<Map<String, dynamic>> loadCard({
+    required String cardId,
+    required String ownerId,
+  }) async {
+    loadedCardIds.add(cardId);
+    return Map<String, dynamic>.from(cards[cardId]!);
+  }
+
+  @override
+  Future<Map<String, dynamic>> insertCard(Map<String, dynamic> row) async {
+    final stored = Map<String, dynamic>.from(row);
+    insertedCards.add(stored);
+    cards[stored['id'] as String] = stored;
+    return Map<String, dynamic>.from(stored);
+  }
+
+  @override
+  Future<Map<String, dynamic>> updateCard({
+    required String id,
+    required String ownerId,
+    required Map<String, dynamic> row,
+  }) async {
+    final stored = Map<String, dynamic>.from(row);
+    updatedCards.add(_UpdatedCardCall(id: id, ownerId: ownerId, row: stored));
+    cards[id] = stored;
+    return Map<String, dynamic>.from(stored);
+  }
+
+  @override
+  Future<void> deleteCard({required String id, required String ownerId}) async {
+    deletedCards.add(id);
+    cards.remove(id);
+  }
+
+  @override
+  Future<Object?> invokeFunction(
+    String name, {
+    required Map<String, dynamic> body,
+  }) async {
+    syncBodies.add(Map<String, dynamic>.from(body));
+    final error = syncError;
+    if (error != null) {
+      throw error;
+    }
+    return syncResponse;
+  }
 }

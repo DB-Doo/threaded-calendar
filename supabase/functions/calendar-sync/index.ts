@@ -53,6 +53,28 @@ export async function handleCalendarSync(
   }
 }
 
+export async function handleCalendarSyncHttpRequest(
+  request: Request,
+  google: GoogleCalendarClient = missingGoogleCalendarClient,
+): Promise<Response> {
+  if (request.method !== "POST") {
+    return Response.json({ ok: false, errorMessage: "POST required" }, {
+      status: 405,
+    });
+  }
+
+  let body: CalendarSyncRequest;
+  try {
+    body = await request.json();
+  } catch (_) {
+    return Response.json({ ok: false, errorMessage: "Invalid JSON body" }, {
+      status: 400,
+    });
+  }
+
+  return Response.json(await handleCalendarSync(body, google));
+}
+
 function validateRequest(request: CalendarSyncRequest): string | null {
   if (
     request.operation !== "create" &&
@@ -106,19 +128,16 @@ function isCalendarSyncCard(value: unknown): value is CalendarSyncCard {
     (card.googleEventId == null || typeof card.googleEventId === "string");
 }
 
-if (import.meta.main) {
-  Deno.serve(async (request) => {
-    if (request.method !== "POST") {
-      return Response.json({ ok: false, errorMessage: "POST required" }, {
-        status: 405,
-      });
-    }
+const missingGoogleCalendarClient: GoogleCalendarClient = {
+  createEvent: () => missingGoogleBinding(),
+  updateEvent: () => missingGoogleBinding(),
+  deleteEvent: () => missingGoogleBinding(),
+};
 
-    return Response.json({
-      ok: false,
-      errorMessage: "Google Calendar client binding is missing",
-    }, {
-      status: 501,
-    });
-  });
+function missingGoogleBinding(): never {
+  throw new Error("Google Calendar client binding is missing");
+}
+
+if (import.meta.main) {
+  Deno.serve((request) => handleCalendarSyncHttpRequest(request));
 }
