@@ -7,32 +7,39 @@ create table public.calendar_threads (
   thread_group text not null,
   color text not null,
   created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  unique (owner_id, id)
 );
 
 create table public.timeline_cards (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null,
-  thread_id uuid not null references public.calendar_threads(id) on delete cascade,
+  thread_id uuid not null,
   title text not null,
   notes text,
   kind text not null check (kind in ('event', 'task', 'reminder')),
   starts_at timestamptz not null,
   ends_at timestamptz not null,
-  sync_status text not null default 'synced',
+  sync_status text not null default 'synced' check (sync_status in ('synced', 'pending', 'failed', 'conflict')),
   google_calendar_id text,
   google_event_id text,
   created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  check (ends_at > starts_at),
+  foreign key (owner_id, thread_id) references public.calendar_threads(owner_id, id) on delete cascade,
+  unique (owner_id, id)
 );
 
 create table public.dependency_links (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null,
-  source_card_id uuid not null references public.timeline_cards(id) on delete cascade,
-  target_card_id uuid not null references public.timeline_cards(id) on delete cascade,
+  source_card_id uuid not null,
+  target_card_id uuid not null,
   created_at timestamptz not null default now(),
-  check (source_card_id <> target_card_id)
+  check (source_card_id <> target_card_id),
+  foreign key (owner_id, source_card_id) references public.timeline_cards(owner_id, id) on delete cascade,
+  foreign key (owner_id, target_card_id) references public.timeline_cards(owner_id, id) on delete cascade,
+  unique (owner_id, source_card_id, target_card_id)
 );
 
 create table public.calendar_sync_states (
@@ -49,12 +56,13 @@ create table public.calendar_sync_states (
 create table public.conflict_records (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null,
-  card_id uuid not null references public.timeline_cards(id) on delete cascade,
+  card_id uuid not null,
   message text not null,
   google_payload jsonb,
   app_payload jsonb,
   resolved_at timestamptz,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  foreign key (owner_id, card_id) references public.timeline_cards(owner_id, id) on delete cascade
 );
 
 alter table public.calendar_threads enable row level security;
