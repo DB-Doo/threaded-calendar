@@ -16,6 +16,8 @@ final class WeekTimelineView extends StatelessWidget {
   static const double rowHeight = 128;
   static const double cardWidth = 132;
   static const double cardHeight = 72;
+  static const double cardHorizontalInset = 18;
+  static const double cardTopInset = 20;
 
   @override
   Widget build(BuildContext context) {
@@ -23,7 +25,13 @@ final class WeekTimelineView extends StatelessWidget {
 
     return Row(
       children: [
-        ThreadSidebar(threads: snapshot.threads),
+        ThreadSidebar(
+          threads: snapshot.threads,
+          width: sidebarWidth,
+          headerHeight: headerHeight,
+          rowHeight: rowHeight,
+          rowTopInset: cardTopInset,
+        ),
         Expanded(
           child: LayoutBuilder(
             builder: (context, constraints) {
@@ -42,6 +50,7 @@ final class WeekTimelineView extends StatelessWidget {
                       children: [
                         _GridBackground(
                           days: days,
+                          selectedDay: snapshot.visibleDate,
                           rowCount: snapshot.threads.length,
                           dayWidth: dayWidth,
                         ),
@@ -77,6 +86,7 @@ final class WeekTimelineView extends StatelessWidget {
 
   Map<String, Rect> _cardRects(List<DateTime> days, double dayWidth) {
     final result = <String, Rect>{};
+    final responsiveCardWidth = _cardWidthForDay(dayWidth);
     for (final card in snapshot.cards) {
       final threadIndex = snapshot.threads.indexWhere(
         (thread) => thread.id == card.threadId,
@@ -91,13 +101,21 @@ final class WeekTimelineView extends StatelessWidget {
         continue;
       }
       result[card.id] = Rect.fromLTWH(
-        dayIndex * dayWidth + 18,
-        threadIndex * rowHeight + 20,
-        cardWidth,
+        dayIndex * dayWidth + cardHorizontalInset,
+        threadIndex * rowHeight + cardTopInset,
+        responsiveCardWidth,
         cardHeight,
       );
     }
     return result;
+  }
+
+  double _cardWidthForDay(double dayWidth) {
+    final availableWidth = dayWidth - cardHorizontalInset * 2;
+    if (availableWidth <= 0) {
+      return 0;
+    }
+    return availableWidth < cardWidth ? availableWidth : cardWidth;
   }
 
   List<DateTime> _weekDays(DateTime date) {
@@ -113,11 +131,13 @@ final class WeekTimelineView extends StatelessWidget {
 final class _GridBackground extends StatelessWidget {
   const _GridBackground({
     required this.days,
+    required this.selectedDay,
     required this.rowCount,
     required this.dayWidth,
   });
 
   final List<DateTime> days;
+  final DateTime selectedDay;
   final int rowCount;
   final double dayWidth;
 
@@ -130,7 +150,7 @@ final class _GridBackground extends StatelessWidget {
             width: dayWidth,
             child: Container(
               decoration: BoxDecoration(
-                color: day.weekday == DateTime.friday
+                color: _sameDate(day, selectedDay)
                     ? const Color(0xFFE0F2FE)
                     : const Color(0xFFF8FAFC),
                 border: const Border(
@@ -156,5 +176,9 @@ final class _GridBackground extends StatelessWidget {
           ),
       ],
     );
+  }
+
+  bool _sameDate(DateTime a, DateTime b) {
+    return a.year == b.year && a.month == b.month && a.day == b.day;
   }
 }

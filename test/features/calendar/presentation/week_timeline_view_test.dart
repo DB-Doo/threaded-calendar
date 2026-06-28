@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:threaded_calendar/features/calendar/data/sample_calendar_repository.dart';
+import 'package:threaded_calendar/features/calendar/presentation/timeline/dependency_layer.dart';
 import 'package:threaded_calendar/features/calendar/presentation/timeline/timeline_card_view.dart';
 import 'package:threaded_calendar/features/calendar/presentation/timeline/week_timeline_view.dart';
 
@@ -8,46 +9,122 @@ void main() {
   testWidgets('week timeline renders threads, days, cards, and sync markers', (
     tester,
   ) async {
-    await tester.binding.setSurfaceSize(const Size(1200, 800));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-
-    final snapshot = await SampleCalendarRepository().loadWeek(
-      DateTime.utc(2026, 5, 22),
-    );
-
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: SizedBox(
-            width: 1200,
-            height: 800,
-            child: WeekTimelineView(snapshot: snapshot),
-          ),
-        ),
-      ),
-    );
+    await _pumpWeek(tester);
 
     expect(find.text('Wheat export'), findsOneWidget);
     expect(find.text('FRI 22'), findsOneWidget);
     expect(find.text('Supplier quote'), findsOneWidget);
     expect(find.text('Pending'), findsOneWidget);
     expect(find.byType(CustomPaint), findsWidgets);
+    expect(_dependencyPaint, findsOneWidget);
 
     final fridayLabel = find.text('FRI 22');
-    final fridayCard = find.byWidgetPredicate(
-      (widget) => widget is TimelineCardView && widget.card.id == 'contract',
-    );
+    final fridayCard = _timelineCard('contract');
 
     expect(fridayLabel, findsOneWidget);
     expect(fridayCard, findsOneWidget);
-    final timelineWidth =
-        tester.getSize(find.byType(WeekTimelineView)).width -
-        WeekTimelineView.sidebarWidth;
-    final dayWidth = timelineWidth / 7;
-    final fridayColumnLeft = tester.getCenter(fridayLabel).dx - dayWidth / 2;
+    final fridayColumnLeft = _dayColumnLeft(tester, 'FRI 22');
     expect(
       tester.getTopLeft(fridayCard).dx - fridayColumnLeft,
-      moreOrLessEquals(18, epsilon: 0.01),
+      moreOrLessEquals(WeekTimelineView.cardHorizontalInset, epsilon: 0.01),
     );
   });
+
+  testWidgets('thread labels align with timeline rows', (tester) async {
+    await _pumpWeek(tester);
+
+    final timelineTop = tester.getTopLeft(find.byType(WeekTimelineView)).dy;
+
+    expect(
+      tester.getTopLeft(find.text('Wheat export')).dy - timelineTop,
+      moreOrLessEquals(
+        WeekTimelineView.headerHeight + WeekTimelineView.cardTopInset,
+        epsilon: 0.01,
+      ),
+    );
+  });
+
+  testWidgets('body highlight follows the visible selected day', (
+    tester,
+  ) async {
+    await _pumpWeek(tester, visibleDate: DateTime.utc(2026, 5, 20));
+
+    final highlightedBodyColumn = find.byWidgetPredicate(
+      (widget) =>
+          widget is Container &&
+          widget.decoration is BoxDecoration &&
+          (widget.decoration as BoxDecoration).color == const Color(0xFFE0F2FE),
+    );
+
+    expect(find.text('WED 20'), findsOneWidget);
+    expect(highlightedBodyColumn, findsOneWidget);
+    expect(
+      tester.getTopLeft(highlightedBodyColumn).dx,
+      moreOrLessEquals(_dayColumnLeft(tester, 'WED 20'), epsilon: 0.01),
+    );
+  });
+
+  testWidgets('cards stay within responsive day columns', (tester) async {
+    await _pumpWeek(tester, surfaceSize: const Size(840, 800));
+
+    final fridayCard = _timelineCard('contract');
+    final fridayColumnLeft = _dayColumnLeft(tester, 'FRI 22');
+    final dayWidth = _dayWidth(tester);
+
+    expect(fridayCard, findsOneWidget);
+    expect(
+      tester.getTopLeft(fridayCard).dx - fridayColumnLeft,
+      moreOrLessEquals(WeekTimelineView.cardHorizontalInset, epsilon: 0.01),
+    );
+    expect(
+      tester.getTopRight(fridayCard).dx,
+      lessThanOrEqualTo(fridayColumnLeft + dayWidth + 0.01),
+    );
+  });
+}
+
+final Finder _dependencyPaint = find.byWidgetPredicate(
+  (widget) => widget is CustomPaint && widget.painter is DependencyPainter,
+);
+
+Finder _timelineCard(String id) {
+  return find.byWidgetPredicate(
+    (widget) => widget is TimelineCardView && widget.card.id == id,
+  );
+}
+
+double _dayWidth(WidgetTester tester) {
+  final timelineWidth =
+      tester.getSize(find.byType(WeekTimelineView)).width -
+      WeekTimelineView.sidebarWidth;
+  return timelineWidth / 7;
+}
+
+double _dayColumnLeft(WidgetTester tester, String dayLabel) {
+  return tester.getCenter(find.text(dayLabel)).dx - _dayWidth(tester) / 2;
+}
+
+Future<void> _pumpWeek(
+  WidgetTester tester, {
+  Size surfaceSize = const Size(1200, 800),
+  DateTime? visibleDate,
+}) async {
+  await tester.binding.setSurfaceSize(surfaceSize);
+  addTearDown(() => tester.binding.setSurfaceSize(null));
+
+  final snapshot = await SampleCalendarRepository().loadWeek(
+    visibleDate ?? DateTime.utc(2026, 5, 22),
+  );
+
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Scaffold(
+        body: SizedBox(
+          width: surfaceSize.width,
+          height: surfaceSize.height,
+          child: WeekTimelineView(snapshot: snapshot),
+        ),
+      ),
+    ),
+  );
 }

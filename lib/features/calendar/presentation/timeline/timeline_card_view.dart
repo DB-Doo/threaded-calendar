@@ -10,6 +10,9 @@ final class TimelineCardView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final hasSyncMarker =
+        card.syncStatus.isPending || card.syncStatus.isConflict;
+
     return DecoratedBox(
       decoration: BoxDecoration(
         color: Colors.white,
@@ -30,38 +33,37 @@ final class TimelineCardView extends StatelessWidget {
             ColoredBox(color: thread.color, child: const SizedBox(width: 4)),
             Expanded(
               child: Padding(
-                padding: const EdgeInsets.all(8),
+                padding: const EdgeInsets.all(6),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
                       card.title,
-                      maxLines:
-                          card.syncStatus.isPending ||
-                              card.syncStatus.isConflict
-                          ? 1
-                          : 2,
+                      maxLines: hasSyncMarker ? 1 : 2,
                       overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12, height: 1.1),
                     ),
                     if (card.syncStatus.isPending)
                       const Padding(
-                        padding: EdgeInsets.only(top: 6),
+                        padding: EdgeInsets.only(top: 4),
                         child: Text(
                           'Pending',
                           style: TextStyle(
-                            fontSize: 11,
+                            fontSize: 10,
+                            height: 1,
                             color: Color(0xFFB45309),
                           ),
                         ),
                       ),
                     if (card.syncStatus.isConflict)
                       const Padding(
-                        padding: EdgeInsets.only(top: 6),
+                        padding: EdgeInsets.only(top: 4),
                         child: Text(
                           'Conflict',
                           style: TextStyle(
-                            fontSize: 11,
+                            fontSize: 10,
+                            height: 1,
                             color: Color(0xFFB91C1C),
                           ),
                         ),
