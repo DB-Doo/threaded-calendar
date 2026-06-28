@@ -8,6 +8,7 @@ import 'thread_sidebar.dart';
 import 'timeline_card_view.dart';
 
 typedef TimelineCardAction = void Function(TimelineCard card);
+typedef TimelineThreadAction = void Function(CalendarThread thread);
 typedef TimelineCardReschedule =
     void Function(String cardId, DateTime start, DateTime end);
 
@@ -15,14 +16,16 @@ final class WeekTimelineView extends StatelessWidget {
   const WeekTimelineView({
     required this.snapshot,
     this.onCardTap,
-    this.onDeleteCard,
+    this.onArchiveCard,
+    this.onArchiveThread,
     this.onReschedule,
     super.key,
   });
 
   final CalendarSnapshot snapshot;
   final TimelineCardAction? onCardTap;
-  final TimelineCardAction? onDeleteCard;
+  final TimelineCardAction? onArchiveCard;
+  final TimelineThreadAction? onArchiveThread;
   final TimelineCardReschedule? onReschedule;
 
   static const double sidebarWidth = 180;
@@ -45,6 +48,7 @@ final class WeekTimelineView extends StatelessWidget {
           headerHeight: headerHeight,
           rowHeight: rowHeight,
           rowTopInset: cardTopInset,
+          onArchiveThread: onArchiveThread,
         ),
         Expanded(
           child: LayoutBuilder(
@@ -95,9 +99,9 @@ final class WeekTimelineView extends StatelessWidget {
                                 onTap: onCardTap == null
                                     ? null
                                     : () => onCardTap?.call(card),
-                                onDelete: onDeleteCard == null
+                                onArchive: onArchiveCard == null
                                     ? null
-                                    : () => onDeleteCard?.call(card),
+                                    : () => onArchiveCard?.call(card),
                                 onReschedule: onReschedule,
                               ),
                             ),
@@ -169,7 +173,7 @@ final class _TimelineCard extends StatelessWidget {
     required this.height,
     required this.cardsById,
     required this.onTap,
-    required this.onDelete,
+    required this.onArchive,
     required this.onReschedule,
   });
 
@@ -179,7 +183,7 @@ final class _TimelineCard extends StatelessWidget {
   final double height;
   final Map<String, TimelineCard> cardsById;
   final VoidCallback? onTap;
-  final VoidCallback? onDelete;
+  final VoidCallback? onArchive;
   final TimelineCardReschedule? onReschedule;
 
   @override
@@ -188,7 +192,7 @@ final class _TimelineCard extends StatelessWidget {
       card: card,
       thread: thread,
       onTap: onTap,
-      onDelete: onDelete,
+      onArchive: onArchive,
     );
     final reschedule = onReschedule;
     if (reschedule == null) {

@@ -95,7 +95,8 @@ void main() {
         matching: find.byType(GestureDetector),
       ),
     );
-    expect(find.byTooltip('Delete'), findsNothing);
+    expect(find.byTooltip('Archive'), findsNothing);
+    expect(find.byTooltip('Archive project'), findsNothing);
     expect(quoteGestures.where((gesture) => gesture.onTap != null), isEmpty);
     expect(find.byType(DragTarget<String>), findsNothing);
     expect(_draggableCards, findsNothing);
@@ -112,26 +113,42 @@ void main() {
     expect(tappedCardId, 'quote');
   });
 
-  testWidgets('delete action does not also trigger card tap', (tester) async {
+  testWidgets('archive action does not also trigger card tap', (tester) async {
     String? tappedCardId;
-    String? deletedCardId;
+    String? archivedCardId;
 
     await _pumpWeek(
       tester,
       onCardTap: (card) => tappedCardId = card.id,
-      onDeleteCard: (card) => deletedCardId = card.id,
+      onArchiveCard: (card) => archivedCardId = card.id,
     );
 
     await tester.tap(
       find.descendant(
         of: _timelineCard('quote'),
-        matching: find.byTooltip('Delete'),
+        matching: find.byTooltip('Archive'),
       ),
     );
     await tester.pumpAndSettle();
 
-    expect(deletedCardId, 'quote');
+    expect(archivedCardId, 'quote');
     expect(tappedCardId, isNull);
+  });
+
+  testWidgets('thread archive callback supports project archive entry', (
+    tester,
+  ) async {
+    String? archivedThreadId;
+
+    await _pumpWeek(
+      tester,
+      onArchiveThread: (thread) => archivedThreadId = thread.id,
+    );
+
+    await tester.tap(find.byTooltip('Archive project').first);
+    await tester.pumpAndSettle();
+
+    expect(archivedThreadId, 'wheat');
   });
 
   testWidgets('failed cards show a failed sync marker', (tester) async {
@@ -254,7 +271,8 @@ Future<void> _pumpWeek(
   Size surfaceSize = const Size(1200, 800),
   DateTime? visibleDate,
   ValueChanged<TimelineCard>? onCardTap,
-  ValueChanged<TimelineCard>? onDeleteCard,
+  ValueChanged<TimelineCard>? onArchiveCard,
+  ValueChanged<CalendarThread>? onArchiveThread,
   void Function(String cardId, DateTime start, DateTime end)? onReschedule,
 }) async {
   await _pumpSnapshot(
@@ -264,7 +282,8 @@ Future<void> _pumpWeek(
     ),
     surfaceSize: surfaceSize,
     onCardTap: onCardTap,
-    onDeleteCard: onDeleteCard,
+    onArchiveCard: onArchiveCard,
+    onArchiveThread: onArchiveThread,
     onReschedule: onReschedule,
   );
 }
@@ -280,7 +299,8 @@ Future<void> _pumpSnapshot(
   CalendarSnapshot snapshot, {
   Size surfaceSize = const Size(1200, 800),
   ValueChanged<TimelineCard>? onCardTap,
-  ValueChanged<TimelineCard>? onDeleteCard,
+  ValueChanged<TimelineCard>? onArchiveCard,
+  ValueChanged<CalendarThread>? onArchiveThread,
   void Function(String cardId, DateTime start, DateTime end)? onReschedule,
 }) async {
   await tester.binding.setSurfaceSize(surfaceSize);
@@ -295,7 +315,8 @@ Future<void> _pumpSnapshot(
           child: WeekTimelineView(
             snapshot: snapshot,
             onCardTap: onCardTap,
-            onDeleteCard: onDeleteCard,
+            onArchiveCard: onArchiveCard,
+            onArchiveThread: onArchiveThread,
             onReschedule: onReschedule,
           ),
         ),

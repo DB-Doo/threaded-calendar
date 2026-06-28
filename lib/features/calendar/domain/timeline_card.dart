@@ -16,6 +16,8 @@ final class TimelineCard {
     this.notes,
     this.googleCalendarId,
     this.googleEventId,
+    this.archivedAt,
+    this.archiveExpiresAt,
   });
 
   final String id;
@@ -28,9 +30,12 @@ final class TimelineCard {
   final String? notes;
   final String? googleCalendarId;
   final String? googleEventId;
+  final DateTime? archivedAt;
+  final DateTime? archiveExpiresAt;
 
   bool get isGoogleBacked => googleEventId != null;
   bool get requiresDeleteConfirmation => isGoogleBacked;
+  bool get isArchived => archivedAt != null;
 
   TimelineCard copyWith({
     String? id,
@@ -43,6 +48,8 @@ final class TimelineCard {
     Object? notes = _unset,
     Object? googleCalendarId = _unset,
     Object? googleEventId = _unset,
+    Object? archivedAt = _unset,
+    Object? archiveExpiresAt = _unset,
   }) {
     return TimelineCard(
       id: id ?? this.id,
@@ -59,6 +66,12 @@ final class TimelineCard {
       googleEventId: identical(googleEventId, _unset)
           ? this.googleEventId
           : googleEventId as String?,
+      archivedAt: identical(archivedAt, _unset)
+          ? this.archivedAt
+          : archivedAt as DateTime?,
+      archiveExpiresAt: identical(archiveExpiresAt, _unset)
+          ? this.archiveExpiresAt
+          : archiveExpiresAt as DateTime?,
     );
   }
 

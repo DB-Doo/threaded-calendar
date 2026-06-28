@@ -16,6 +16,8 @@ final class SupabaseCalendarMapper {
       name: row['name'] as String,
       group: row['thread_group'] as String,
       color: _colorFromHex(row['color'] as String),
+      archivedAt: _dateTimeOrNull(row['archived_at']),
+      archiveExpiresAt: _dateTimeOrNull(row['archive_expires_at']),
     );
   }
 
@@ -34,6 +36,8 @@ final class SupabaseCalendarMapper {
       ),
       googleCalendarId: row['google_calendar_id'] as String?,
       googleEventId: row['google_event_id'] as String?,
+      archivedAt: _dateTimeOrNull(row['archived_at']),
+      archiveExpiresAt: _dateTimeOrNull(row['archive_expires_at']),
     );
   }
 
@@ -59,6 +63,15 @@ final class SupabaseCalendarMapper {
       'sync_message': _syncStatusMessage(card.syncStatus),
       'google_calendar_id': card.googleCalendarId,
       'google_event_id': card.googleEventId,
+      'archived_at': _dateTimeToRow(card.archivedAt),
+      'archive_expires_at': _dateTimeToRow(card.archiveExpiresAt),
+    };
+  }
+
+  static Map<String, dynamic> threadArchiveToRow(CalendarThread thread) {
+    return {
+      'archived_at': _dateTimeToRow(thread.archivedAt),
+      'archive_expires_at': _dateTimeToRow(thread.archiveExpiresAt),
     };
   }
 
@@ -97,6 +110,17 @@ final class SupabaseCalendarMapper {
     return message == null || message.isEmpty ? fallback : message;
   }
 
+  static DateTime? _dateTimeOrNull(Object? value) {
+    if (value == null) {
+      return null;
+    }
+    return DateTime.parse(value as String).toUtc();
+  }
+
+  static String? _dateTimeToRow(DateTime? value) {
+    return value?.toUtc().toIso8601String();
+  }
+
   static Color _colorFromHex(String value) {
     final normalized = value.startsWith('#') ? value.substring(1) : value;
     if (!_rgbHexPattern.hasMatch(normalized)) {
@@ -113,7 +137,8 @@ final class SupabaseCalendarRepository implements CalendarRepository {
   SupabaseCalendarRepository(SupabaseClient client)
     : this.withGateway(SupabaseCalendarClientGateway(client));
 
-  SupabaseCalendarRepository.withGateway(this._gateway);
+  SupabaseCalendarRepository.withGateway(this._gateway, {ArchiveClock? clock})
+    : _clock = clock ?? DateTime.now;
 
   static const _calendarSyncFunctionName = 'calendar-sync';
   static const _primaryCalendarId = 'primary';
@@ -124,6 +149,7 @@ final class SupabaseCalendarRepository implements CalendarRepository {
       'Local calendar update failed after Google create';
 
   final SupabaseCalendarGateway _gateway;
+  final ArchiveClock _clock;
 
   String get _ownerId {
     final userId = _gateway.currentUserId;
@@ -143,24 +169,62 @@ final class SupabaseCalendarRepository implements CalendarRepository {
     final startFilter = weekStart.toIso8601String();
     final endFilter = weekEnd.toIso8601String();
 
-    final threadRows = await _gateway.loadThreadRows(ownerId);
+    final threadRows = await _gateway.loadThreadRows(
+      ownerId,
+      onlyVisible: true,
+    );
     final cardRows = await _gateway.loadCardRows(
       ownerId: ownerId,
       startsAt: startFilter,
       endsBefore: endFilter,
+      onlyVisible: true,
     );
     final dependencyRows = await _gateway.loadDependencyRows(ownerId);
+    final threads = threadRows
+        .map(SupabaseCalendarMapper.threadFromRow)
+        .toList();
+    final visibleThreadIds = threads.map((thread) => thread.id).toSet();
+    final cards = cardRows
+        .map(SupabaseCalendarMapper.cardFromRow)
+        .where((card) => visibleThreadIds.contains(card.threadId))
+        .toList();
+    final visibleCardIds = cards.map((card) => card.id).toSet();
+    final dependencies = dependencyRows
+        .map(SupabaseCalendarMapper.dependencyFromRow)
+        .where(
+          (dependency) =>
+              visibleCardIds.contains(dependency.sourceCardId) &&
+              visibleCardIds.contains(dependency.targetCardId),
+        )
+        .toList();
 
     return CalendarSnapshot(
       visibleDate: visibleDate,
-      threads: List.unmodifiable(
-        threadRows.map(SupabaseCalendarMapper.threadFromRow),
-      ),
+      threads: List.unmodifiable(threads),
+      cards: List.unmodifiable(cards),
+      dependencies: List.unmodifiable(dependencies),
+    );
+  }
+
+  @override
+  Future<CalendarArchiveSnapshot> loadArchive() async {
+    final ownerId = _ownerId;
+    final recoverableAfter = _clock().toUtc().toIso8601String();
+    final cardRows = await _gateway.loadArchivedCardRows(
+      ownerId: ownerId,
+      recoverableAfter: recoverableAfter,
+    );
+    final threadRows = await _gateway.loadArchivedThreadRows(
+      ownerId: ownerId,
+      recoverableAfter: recoverableAfter,
+    );
+
+    return CalendarArchiveSnapshot(
       cards: List.unmodifiable(
         cardRows.map(SupabaseCalendarMapper.cardFromRow),
       ),
-      dependencies: List.unmodifiable(
-        dependencyRows.map(SupabaseCalendarMapper.dependencyFromRow),
+      threads: List.unmodifiable(
+        threadRows.map(SupabaseCalendarMapper.threadFromRow),
       ),
     );
   }
@@ -262,12 +326,92 @@ final class SupabaseCalendarRepository implements CalendarRepository {
     await _gateway.deleteCard(id: cardId, ownerId: ownerId);
   }
 
+  @override
+  Future<void> archiveCard(String cardId) async {
+    final ownerId = _ownerId;
+    final card = await _loadCard(cardId: cardId, ownerId: ownerId);
+    final archivedAt = _clock().toUtc();
+    final archivedCard = card.copyWith(
+      archivedAt: archivedAt,
+      archiveExpiresAt: _archiveExpiresAt(archivedAt),
+    );
+    await _gateway.updateCard(
+      id: cardId,
+      ownerId: ownerId,
+      row: SupabaseCalendarMapper.cardToRow(archivedCard, ownerId),
+    );
+  }
+
+  @override
+  Future<void> restoreCard(String cardId) async {
+    final ownerId = _ownerId;
+    final card = await _loadCard(cardId: cardId, ownerId: ownerId);
+    final restoredCard = card.copyWith(
+      archivedAt: null,
+      archiveExpiresAt: null,
+    );
+    await _gateway.updateCard(
+      id: cardId,
+      ownerId: ownerId,
+      row: SupabaseCalendarMapper.cardToRow(restoredCard, ownerId),
+    );
+  }
+
+  @override
+  Future<void> deleteCardForever(String cardId) async {
+    await _gateway.deleteCard(id: cardId, ownerId: _ownerId);
+  }
+
+  @override
+  Future<void> archiveThread(String threadId) async {
+    final ownerId = _ownerId;
+    final thread = await _loadThread(threadId: threadId, ownerId: ownerId);
+    final archivedAt = _clock().toUtc();
+    final archivedThread = thread.copyWith(
+      archivedAt: archivedAt,
+      archiveExpiresAt: _archiveExpiresAt(archivedAt),
+    );
+    await _gateway.updateThread(
+      id: threadId,
+      ownerId: ownerId,
+      row: SupabaseCalendarMapper.threadArchiveToRow(archivedThread),
+    );
+  }
+
+  @override
+  Future<void> restoreThread(String threadId) async {
+    final ownerId = _ownerId;
+    final thread = await _loadThread(threadId: threadId, ownerId: ownerId);
+    final restoredThread = thread.copyWith(
+      archivedAt: null,
+      archiveExpiresAt: null,
+    );
+    await _gateway.updateThread(
+      id: threadId,
+      ownerId: ownerId,
+      row: SupabaseCalendarMapper.threadArchiveToRow(restoredThread),
+    );
+  }
+
+  @override
+  Future<void> deleteThreadForever(String threadId) async {
+    await _gateway.deleteThread(id: threadId, ownerId: _ownerId);
+  }
+
   Future<TimelineCard> _loadCard({
     required String cardId,
     required String ownerId,
   }) async {
     final row = await _gateway.loadCard(cardId: cardId, ownerId: ownerId);
     return SupabaseCalendarMapper.cardFromRow(row);
+  }
+
+  Future<CalendarThread> _loadThread({
+    required String threadId,
+    required String ownerId,
+  }) async {
+    final row = await _gateway.loadThread(threadId: threadId, ownerId: ownerId);
+    return SupabaseCalendarMapper.threadFromRow(row);
   }
 
   Future<TimelineCard> _writeGoogle({
@@ -372,6 +516,10 @@ final class SupabaseCalendarRepository implements CalendarRepository {
     return date.subtract(Duration(days: date.weekday - DateTime.monday));
   }
 
+  static DateTime _archiveExpiresAt(DateTime archivedAt) {
+    return archivedAt.add(const Duration(days: 30));
+  }
+
   static bool _requiresGoogleEventId(String operation) {
     return operation == 'create' || operation == 'update';
   }
@@ -395,18 +543,37 @@ final class SupabaseCalendarRepository implements CalendarRepository {
 abstract interface class SupabaseCalendarGateway {
   String? get currentUserId;
 
-  Future<List<Map<String, dynamic>>> loadThreadRows(String ownerId);
+  Future<List<Map<String, dynamic>>> loadThreadRows(
+    String ownerId, {
+    required bool onlyVisible,
+  });
 
   Future<List<Map<String, dynamic>>> loadCardRows({
     required String ownerId,
     required String startsAt,
     required String endsBefore,
+    required bool onlyVisible,
+  });
+
+  Future<List<Map<String, dynamic>>> loadArchivedCardRows({
+    required String ownerId,
+    required String recoverableAfter,
+  });
+
+  Future<List<Map<String, dynamic>>> loadArchivedThreadRows({
+    required String ownerId,
+    required String recoverableAfter,
   });
 
   Future<List<Map<String, dynamic>>> loadDependencyRows(String ownerId);
 
   Future<Map<String, dynamic>> loadCard({
     required String cardId,
+    required String ownerId,
+  });
+
+  Future<Map<String, dynamic>> loadThread({
+    required String threadId,
     required String ownerId,
   });
 
@@ -419,6 +586,14 @@ abstract interface class SupabaseCalendarGateway {
   });
 
   Future<void> deleteCard({required String id, required String ownerId});
+
+  Future<Map<String, dynamic>> updateThread({
+    required String id,
+    required String ownerId,
+    required Map<String, dynamic> row,
+  });
+
+  Future<void> deleteThread({required String id, required String ownerId});
 
   Future<Object?> invokeFunction(
     String name, {
@@ -435,12 +610,18 @@ final class SupabaseCalendarClientGateway implements SupabaseCalendarGateway {
   String? get currentUserId => _client.auth.currentUser?.id;
 
   @override
-  Future<List<Map<String, dynamic>>> loadThreadRows(String ownerId) async {
-    final rows = await _client
+  Future<List<Map<String, dynamic>>> loadThreadRows(
+    String ownerId, {
+    required bool onlyVisible,
+  }) async {
+    var query = _client
         .from('calendar_threads')
         .select()
-        .eq('owner_id', ownerId)
-        .order('created_at', ascending: true);
+        .eq('owner_id', ownerId);
+    if (onlyVisible) {
+      query = query.isFilter('archived_at', null);
+    }
+    final rows = await query.order('created_at', ascending: true);
     return _rows(rows);
   }
 
@@ -449,14 +630,48 @@ final class SupabaseCalendarClientGateway implements SupabaseCalendarGateway {
     required String ownerId,
     required String startsAt,
     required String endsBefore,
+    required bool onlyVisible,
+  }) async {
+    var query = _client
+        .from('timeline_cards')
+        .select()
+        .eq('owner_id', ownerId)
+        .gte('starts_at', startsAt)
+        .lt('starts_at', endsBefore);
+    if (onlyVisible) {
+      query = query.isFilter('archived_at', null);
+    }
+    final rows = await query.order('starts_at', ascending: true);
+    return _rows(rows);
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> loadArchivedCardRows({
+    required String ownerId,
+    required String recoverableAfter,
   }) async {
     final rows = await _client
         .from('timeline_cards')
         .select()
         .eq('owner_id', ownerId)
-        .gte('starts_at', startsAt)
-        .lt('starts_at', endsBefore)
-        .order('starts_at', ascending: true);
+        .not('archived_at', 'is', null)
+        .gt('archive_expires_at', recoverableAfter)
+        .order('archived_at', ascending: false);
+    return _rows(rows);
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> loadArchivedThreadRows({
+    required String ownerId,
+    required String recoverableAfter,
+  }) async {
+    final rows = await _client
+        .from('calendar_threads')
+        .select()
+        .eq('owner_id', ownerId)
+        .not('archived_at', 'is', null)
+        .gt('archive_expires_at', recoverableAfter)
+        .order('archived_at', ascending: false);
     return _rows(rows);
   }
 
@@ -479,6 +694,20 @@ final class SupabaseCalendarClientGateway implements SupabaseCalendarGateway {
         .from('timeline_cards')
         .select()
         .eq('id', cardId)
+        .eq('owner_id', ownerId)
+        .single();
+    return _row(row);
+  }
+
+  @override
+  Future<Map<String, dynamic>> loadThread({
+    required String threadId,
+    required String ownerId,
+  }) async {
+    final row = await _client
+        .from('calendar_threads')
+        .select()
+        .eq('id', threadId)
         .eq('owner_id', ownerId)
         .single();
     return _row(row);
@@ -514,6 +743,34 @@ final class SupabaseCalendarClientGateway implements SupabaseCalendarGateway {
   Future<void> deleteCard({required String id, required String ownerId}) async {
     await _client
         .from('timeline_cards')
+        .delete()
+        .eq('id', id)
+        .eq('owner_id', ownerId);
+  }
+
+  @override
+  Future<Map<String, dynamic>> updateThread({
+    required String id,
+    required String ownerId,
+    required Map<String, dynamic> row,
+  }) async {
+    final updated = await _client
+        .from('calendar_threads')
+        .update(row)
+        .eq('id', id)
+        .eq('owner_id', ownerId)
+        .select()
+        .single();
+    return _row(updated);
+  }
+
+  @override
+  Future<void> deleteThread({
+    required String id,
+    required String ownerId,
+  }) async {
+    await _client
+        .from('calendar_threads')
         .delete()
         .eq('id', id)
         .eq('owner_id', ownerId);

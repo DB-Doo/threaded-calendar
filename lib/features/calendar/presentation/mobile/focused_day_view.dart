@@ -9,14 +9,14 @@ final class FocusedDayView extends StatelessWidget {
     required this.snapshot,
     required this.selectedDate,
     this.onCardTap,
-    this.onDeleteCard,
+    this.onArchiveCard,
     super.key,
   });
 
   final CalendarSnapshot snapshot;
   final DateTime selectedDate;
   final ValueChanged<TimelineCard>? onCardTap;
-  final ValueChanged<TimelineCard>? onDeleteCard;
+  final ValueChanged<TimelineCard>? onArchiveCard;
 
   @override
   Widget build(BuildContext context) {
@@ -36,7 +36,7 @@ final class FocusedDayView extends StatelessWidget {
                       thread: group.thread,
                       cards: group.cards,
                       onCardTap: onCardTap,
-                      onDeleteCard: onDeleteCard,
+                      onArchiveCard: onArchiveCard,
                     );
                   },
                   separatorBuilder: (context, index) =>
@@ -146,13 +146,13 @@ final class _ThreadGroup extends StatelessWidget {
     required this.thread,
     required this.cards,
     required this.onCardTap,
-    required this.onDeleteCard,
+    required this.onArchiveCard,
   });
 
   final CalendarThread thread;
   final List<TimelineCard> cards;
   final ValueChanged<TimelineCard>? onCardTap;
-  final ValueChanged<TimelineCard>? onDeleteCard;
+  final ValueChanged<TimelineCard>? onArchiveCard;
 
   @override
   Widget build(BuildContext context) {
@@ -168,9 +168,9 @@ final class _ThreadGroup extends StatelessWidget {
             card: card,
             thread: thread,
             onTap: onCardTap == null ? null : () => onCardTap?.call(card),
-            onDelete: onDeleteCard == null
+            onArchive: onArchiveCard == null
                 ? null
-                : () => onDeleteCard?.call(card),
+                : () => onArchiveCard?.call(card),
           ),
           if (card != cards.last) const SizedBox(height: 10),
         ],
@@ -243,13 +243,13 @@ final class _MobileTimelineCard extends StatelessWidget {
     required this.card,
     required this.thread,
     required this.onTap,
-    required this.onDelete,
+    required this.onArchive,
   });
 
   final TimelineCard card;
   final CalendarThread thread;
   final VoidCallback? onTap;
-  final VoidCallback? onDelete;
+  final VoidCallback? onArchive;
 
   @override
   Widget build(BuildContext context) {
@@ -299,15 +299,15 @@ final class _MobileTimelineCard extends StatelessWidget {
                   ),
                 ),
               ),
-              if (onDelete != null)
+              if (onArchive != null)
                 Align(
                   alignment: Alignment.topCenter,
                   child: Padding(
                     padding: const EdgeInsets.only(top: 4, right: 4),
                     child: IconButton(
-                      tooltip: 'Delete',
-                      icon: const Icon(Icons.delete_outline),
-                      onPressed: onDelete,
+                      tooltip: 'Archive',
+                      icon: const Icon(Icons.archive_outlined),
+                      onPressed: onArchive,
                     ),
                   ),
                 ),

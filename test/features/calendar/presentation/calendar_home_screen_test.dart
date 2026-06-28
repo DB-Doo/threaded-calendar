@@ -3,8 +3,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:threaded_calendar/features/calendar/data/calendar_repository.dart';
 import 'package:threaded_calendar/features/calendar/data/sample_calendar_repository.dart';
 import 'package:threaded_calendar/features/calendar/domain/calendar_models.dart';
+import 'package:threaded_calendar/features/calendar/presentation/archive_card_dialog.dart';
+import 'package:threaded_calendar/features/calendar/presentation/archive_view.dart';
 import 'package:threaded_calendar/features/calendar/presentation/calendar_home_screen.dart';
-import 'package:threaded_calendar/features/calendar/presentation/delete_card_dialog.dart';
 import 'package:threaded_calendar/features/calendar/presentation/edit_card_sheet.dart';
 import 'package:threaded_calendar/features/calendar/presentation/mobile/focused_day_view.dart';
 import 'package:threaded_calendar/features/calendar/presentation/sync_banner.dart';
@@ -77,24 +78,83 @@ void main() {
     expect(find.text('1 conflict needs review'), findsOneWidget);
   });
 
-  testWidgets('delete icon confirms and removes a sample card', (tester) async {
+  testWidgets('archive icon confirms and hides a sample card', (tester) async {
     await _pumpHome(tester);
 
     await tester.tap(
       find.descendant(
         of: _timelineCard('quote'),
-        matching: find.byTooltip('Delete'),
+        matching: find.byTooltip('Archive'),
       ),
     );
     await tester.pumpAndSettle();
 
-    expect(find.byType(DeleteCardDialog), findsOneWidget);
-    expect(find.text('Delete real Google Calendar event?'), findsOneWidget);
+    expect(find.byType(ArchiveCardDialog), findsOneWidget);
+    expect(find.text('Archive event?'), findsOneWidget);
+    expect(find.textContaining('restored for 30 days'), findsOneWidget);
 
-    await tester.tap(find.text('Delete'));
+    await tester.tap(find.text('Archive').last);
     await tester.pumpAndSettle();
 
     expect(find.text('Supplier quote'), findsNothing);
+  });
+
+  testWidgets('archive view restores archived events', (tester) async {
+    await _pumpHome(tester);
+
+    await _archiveQuote(tester);
+    await _openArchive(tester);
+
+    expect(find.byType(ArchiveView), findsOneWidget);
+    expect(find.text('Events'), findsOneWidget);
+    expect(find.text('Projects'), findsOneWidget);
+    expect(find.text('Supplier quote'), findsOneWidget);
+
+    await tester.tap(find.text('Restore').first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Supplier quote'), findsOneWidget);
+  });
+
+  testWidgets('archive view deletes archived events forever', (tester) async {
+    await _pumpHome(tester);
+
+    await _archiveQuote(tester);
+    await _openArchive(tester);
+
+    await tester.tap(find.text('Delete forever').first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Supplier quote'), findsNothing);
+
+    await _openArchive(tester);
+
+    expect(find.text('No recoverable archived items'), findsOneWidget);
+  });
+
+  testWidgets('thread archive hides and restores a project', (tester) async {
+    await _pumpHome(tester);
+
+    await tester.tap(find.byTooltip('Archive project').first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Archive project?'), findsOneWidget);
+
+    await tester.tap(find.text('Archive').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Wheat export'), findsNothing);
+    expect(find.text('Supplier quote'), findsNothing);
+
+    await _openArchive(tester);
+
+    expect(find.text('Wheat export'), findsOneWidget);
+
+    await tester.tap(find.text('Restore').first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Wheat export'), findsOneWidget);
+    expect(find.text('Supplier quote'), findsOneWidget);
   });
 
   testWidgets('create affordance adds a sample card to the first thread', (
@@ -154,6 +214,14 @@ void main() {
       expect(find.text('First draft received'), findsOneWidget);
       expect(find.text('Supplier quote'), findsNothing);
       expect(find.byTooltip('Create sample card'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.byTooltip('Archive'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(NavigationDestination), findsNWidgets(3));
 
       await tester.tap(find.text('First draft received'));
       await tester.pumpAndSettle();
@@ -172,12 +240,12 @@ void main() {
             of: find.text('Updated mobile draft'),
             matching: find.byType(Card),
           ),
-          matching: find.byTooltip('Delete'),
+          matching: find.byTooltip('Archive'),
         ),
       );
       await tester.pumpAndSettle();
 
-      expect(find.byType(DeleteCardDialog), findsOneWidget);
+      expect(find.byType(ArchiveCardDialog), findsOneWidget);
     },
   );
 }
@@ -213,7 +281,68 @@ Future<void> _pumpHome(
   await tester.pumpAndSettle();
 }
 
-final class _PendingOnlyRepository implements CalendarRepository {
+Future<void> _archiveQuote(WidgetTester tester) async {
+  await tester.tap(
+    find.descendant(
+      of: _timelineCard('quote'),
+      matching: find.byTooltip('Archive'),
+    ),
+  );
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Archive').last);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _openArchive(WidgetTester tester) async {
+  await tester.tap(
+    find.descendant(
+      of: find.byType(AppBar),
+      matching: find.byTooltip('Archive'),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+mixin _UnsupportedArchiveOperations implements CalendarRepository {
+  @override
+  Future<CalendarArchiveSnapshot> loadArchive() async {
+    return const CalendarArchiveSnapshot(cards: [], threads: []);
+  }
+
+  @override
+  Future<void> archiveCard(String cardId) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> restoreCard(String cardId) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> deleteCardForever(String cardId) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> archiveThread(String threadId) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> restoreThread(String threadId) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> deleteThreadForever(String threadId) {
+    throw UnimplementedError();
+  }
+}
+
+final class _PendingOnlyRepository
+    with _UnsupportedArchiveOperations
+    implements CalendarRepository {
   @override
   Future<CalendarSnapshot> loadWeek(DateTime visibleDate) async {
     return CalendarSnapshot(
@@ -266,7 +395,9 @@ final class _PendingOnlyRepository implements CalendarRepository {
   }
 }
 
-final class _FailedOnlyRepository implements CalendarRepository {
+final class _FailedOnlyRepository
+    with _UnsupportedArchiveOperations
+    implements CalendarRepository {
   @override
   Future<CalendarSnapshot> loadWeek(DateTime visibleDate) async {
     return CalendarSnapshot(
@@ -319,7 +450,9 @@ final class _FailedOnlyRepository implements CalendarRepository {
   }
 }
 
-final class _FailingUpdateRepository implements CalendarRepository {
+final class _FailingUpdateRepository
+    with _UnsupportedArchiveOperations
+    implements CalendarRepository {
   _FailingUpdateRepository() : _delegate = SampleCalendarRepository();
 
   final SampleCalendarRepository _delegate;

@@ -35,6 +35,10 @@ final class CalendarController {
     return current;
   }
 
+  Future<CalendarArchiveSnapshot> loadArchive() {
+    return _repository.loadArchive();
+  }
+
   Future<void> createCard(TimelineCard card) async {
     await _runMutation(() => _repository.createCard(card));
   }
@@ -55,6 +59,30 @@ final class CalendarController {
 
   Future<void> deleteCard(String cardId) async {
     await _runMutation(() => _repository.deleteCard(cardId));
+  }
+
+  Future<void> archiveCard(String cardId) async {
+    await _runMutation(() => _repository.archiveCard(cardId));
+  }
+
+  Future<void> restoreCard(String cardId) async {
+    await _runMutation(() => _repository.restoreCard(cardId));
+  }
+
+  Future<void> deleteCardForever(String cardId) async {
+    await _runMutation(() => _repository.deleteCardForever(cardId));
+  }
+
+  Future<void> archiveThread(String threadId) async {
+    await _runMutation(() => _repository.archiveThread(threadId));
+  }
+
+  Future<void> restoreThread(String threadId) async {
+    await _runMutation(() => _repository.restoreThread(threadId));
+  }
+
+  Future<void> deleteThreadForever(String threadId) async {
+    await _runMutation(() => _repository.deleteThreadForever(threadId));
   }
 
   Future<void> _runMutation(Future<void> Function() mutation) async {

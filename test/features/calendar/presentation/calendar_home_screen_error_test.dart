@@ -51,7 +51,46 @@ Future<void> _pumpHome(
   await tester.pumpAndSettle();
 }
 
-final class _FailingCalendarRepository implements CalendarRepository {
+mixin _UnsupportedArchiveOperations implements CalendarRepository {
+  @override
+  Future<CalendarArchiveSnapshot> loadArchive() async {
+    return const CalendarArchiveSnapshot(cards: [], threads: []);
+  }
+
+  @override
+  Future<void> archiveCard(String cardId) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> restoreCard(String cardId) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> deleteCardForever(String cardId) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> archiveThread(String threadId) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> restoreThread(String threadId) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> deleteThreadForever(String threadId) {
+    throw UnimplementedError();
+  }
+}
+
+final class _FailingCalendarRepository
+    with _UnsupportedArchiveOperations
+    implements CalendarRepository {
   @override
   Future<CalendarSnapshot> loadWeek(DateTime visibleDate) {
     throw StateError('load failed');
@@ -82,7 +121,9 @@ final class _FailingCalendarRepository implements CalendarRepository {
   }
 }
 
-final class _EmptyThreadRepository implements CalendarRepository {
+final class _EmptyThreadRepository
+    with _UnsupportedArchiveOperations
+    implements CalendarRepository {
   @override
   Future<CalendarSnapshot> loadWeek(DateTime visibleDate) async {
     return CalendarSnapshot(

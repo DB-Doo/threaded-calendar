@@ -14,8 +14,19 @@ final class CalendarSnapshot {
   final List<DependencyLink> dependencies;
 }
 
+final class CalendarArchiveSnapshot {
+  const CalendarArchiveSnapshot({required this.cards, required this.threads});
+
+  final List<TimelineCard> cards;
+  final List<CalendarThread> threads;
+}
+
+typedef ArchiveClock = DateTime Function();
+
 abstract interface class CalendarRepository {
   Future<CalendarSnapshot> loadWeek(DateTime visibleDate);
+
+  Future<CalendarArchiveSnapshot> loadArchive();
 
   Future<TimelineCard> createCard(TimelineCard card);
 
@@ -26,6 +37,18 @@ abstract interface class CalendarRepository {
     required DateTime start,
     required DateTime end,
   });
+
+  Future<void> archiveCard(String cardId);
+
+  Future<void> restoreCard(String cardId);
+
+  Future<void> deleteCardForever(String cardId);
+
+  Future<void> archiveThread(String threadId);
+
+  Future<void> restoreThread(String threadId);
+
+  Future<void> deleteThreadForever(String threadId);
 
   Future<void> deleteCard(String cardId);
 }

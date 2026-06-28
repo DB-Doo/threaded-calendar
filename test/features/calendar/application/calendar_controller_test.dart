@@ -106,6 +106,85 @@ void main() {
     );
   });
 
+  test('controller can archive and restore a card', () async {
+    final controller = CalendarController(
+      SampleCalendarRepository(clock: () => DateTime.utc(2026, 6)),
+    );
+    await controller.load(DateTime.utc(2026, 5, 22));
+
+    await controller.archiveCard('quote');
+
+    expect(
+      controller.current.snapshot.cards.any((item) => item.id == 'quote'),
+      isFalse,
+    );
+    final archive = await controller.loadArchive();
+    expect(archive.cards.single.id, 'quote');
+
+    await controller.restoreCard('quote');
+
+    expect(
+      controller.current.snapshot.cards.any((item) => item.id == 'quote'),
+      isTrue,
+    );
+    expect((await controller.loadArchive()).cards, isEmpty);
+  });
+
+  test('controller can archive and restore a thread', () async {
+    final controller = CalendarController(
+      SampleCalendarRepository(clock: () => DateTime.utc(2026, 6)),
+    );
+    await controller.load(DateTime.utc(2026, 5, 22));
+
+    await controller.archiveThread('wheat');
+
+    expect(
+      controller.current.snapshot.threads.any((item) => item.id == 'wheat'),
+      isFalse,
+    );
+    expect(
+      controller.current.snapshot.cards.any((item) => item.threadId == 'wheat'),
+      isFalse,
+    );
+    final archive = await controller.loadArchive();
+    expect(archive.threads.single.id, 'wheat');
+
+    await controller.restoreThread('wheat');
+
+    expect(
+      controller.current.snapshot.threads.any((item) => item.id == 'wheat'),
+      isTrue,
+    );
+    expect(
+      controller.current.snapshot.cards.any((item) => item.id == 'quote'),
+      isTrue,
+    );
+  });
+
+  test('controller can delete archived items forever', () async {
+    final controller = CalendarController(
+      SampleCalendarRepository(clock: () => DateTime.utc(2026, 6)),
+    );
+    await controller.load(DateTime.utc(2026, 5, 22));
+
+    await controller.archiveCard('quote');
+    await controller.deleteCardForever('quote');
+    await controller.archiveThread('cereal');
+    await controller.deleteThreadForever('cereal');
+
+    final archive = await controller.loadArchive();
+    expect(archive.cards, isEmpty);
+    expect(archive.threads, isEmpty);
+    expect(
+      controller.current.snapshot.cards.any((item) => item.id == 'quote'),
+      isFalse,
+    );
+    expect(
+      controller.current.snapshot.threads.any((item) => item.id == 'cereal'),
+      isFalse,
+    );
+  });
+
   test(
     'reschedule errors preserve the loaded snapshot and set errorMessage',
     () async {
@@ -135,6 +214,35 @@ void main() {
         (controller) => controller.createCard(_followUpCard()),
         (controller) => controller.updateCard(_followUpCard()),
         (controller) => controller.deleteCard('follow-up'),
+      ];
+
+      for (final operation in operations) {
+        final repository = _FailingWriteRepository();
+        final controller = CalendarController(repository);
+        final loaded = await controller.load(DateTime.utc(2026, 5, 22));
+
+        await operation(controller);
+
+        expect(controller.current.visibleDate, DateTime.utc(2026, 5, 22));
+        expect(controller.current.snapshot, same(loaded.snapshot));
+        expect(
+          controller.current.errorMessage,
+          'Bad state: calendar write failed',
+        );
+      }
+    },
+  );
+
+  test(
+    'archive errors preserve the loaded snapshot and set errorMessage',
+    () async {
+      final operations = <Future<void> Function(CalendarController)>[
+        (controller) => controller.archiveCard('quote'),
+        (controller) => controller.restoreCard('quote'),
+        (controller) => controller.deleteCardForever('quote'),
+        (controller) => controller.archiveThread('reminders'),
+        (controller) => controller.restoreThread('reminders'),
+        (controller) => controller.deleteThreadForever('reminders'),
       ];
 
       for (final operation in operations) {
@@ -198,6 +306,11 @@ final class _FailingWriteRepository implements CalendarRepository {
   }
 
   @override
+  Future<CalendarArchiveSnapshot> loadArchive() {
+    throw StateError('calendar write failed');
+  }
+
+  @override
   Future<TimelineCard> createCard(TimelineCard card) {
     throw StateError('calendar write failed');
   }
@@ -218,6 +331,36 @@ final class _FailingWriteRepository implements CalendarRepository {
 
   @override
   Future<void> deleteCard(String cardId) {
+    throw StateError('calendar write failed');
+  }
+
+  @override
+  Future<void> archiveCard(String cardId) {
+    throw StateError('calendar write failed');
+  }
+
+  @override
+  Future<void> restoreCard(String cardId) {
+    throw StateError('calendar write failed');
+  }
+
+  @override
+  Future<void> deleteCardForever(String cardId) {
+    throw StateError('calendar write failed');
+  }
+
+  @override
+  Future<void> archiveThread(String threadId) {
+    throw StateError('calendar write failed');
+  }
+
+  @override
+  Future<void> restoreThread(String threadId) {
+    throw StateError('calendar write failed');
+  }
+
+  @override
+  Future<void> deleteThreadForever(String threadId) {
     throw StateError('calendar write failed');
   }
 }

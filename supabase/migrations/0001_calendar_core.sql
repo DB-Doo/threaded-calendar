@@ -6,6 +6,8 @@ create table public.calendar_threads (
   name text not null,
   thread_group text not null,
   color text not null,
+  archived_at timestamptz,
+  archive_expires_at timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   unique (owner_id, id)
@@ -24,6 +26,8 @@ create table public.timeline_cards (
   sync_message text,
   google_calendar_id text,
   google_event_id text,
+  archived_at timestamptz,
+  archive_expires_at timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   check (ends_at > starts_at),
@@ -74,6 +78,12 @@ alter table public.conflict_records enable row level security;
 
 create index timeline_cards_owner_thread_idx
 on public.timeline_cards (owner_id, thread_id);
+
+create index calendar_threads_owner_archive_idx
+on public.calendar_threads (owner_id, archived_at, archive_expires_at);
+
+create index timeline_cards_owner_archive_idx
+on public.timeline_cards (owner_id, archived_at, archive_expires_at);
 
 create unique index timeline_cards_google_event_unique_idx
 on public.timeline_cards (owner_id, google_calendar_id, google_event_id)

@@ -5,7 +5,8 @@ import '../application/calendar_controller.dart';
 import '../data/calendar_repository.dart';
 import '../data/sample_calendar_repository.dart';
 import '../domain/calendar_models.dart';
-import 'delete_card_dialog.dart';
+import 'archive_card_dialog.dart';
+import 'archive_view.dart';
 import 'edit_card_sheet.dart';
 import 'mobile/focused_day_view.dart';
 import 'sync_banner.dart';
@@ -76,6 +77,11 @@ final class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
         title: const Text('May 2026'),
         actions: [
           IconButton(
+            tooltip: 'Archive',
+            icon: const Icon(Icons.archive_outlined),
+            onPressed: _showArchiveView,
+          ),
+          IconButton(
             tooltip: 'Create sample card',
             icon: const Icon(Icons.add),
             onPressed: state.snapshot.threads.isEmpty ? null : _showCreateSheet,
@@ -99,14 +105,15 @@ final class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
                     snapshot: state.snapshot,
                     selectedDate: state.visibleDate,
                     onCardTap: _showEditSheet,
-                    onDeleteCard: _showDeleteDialog,
+                    onArchiveCard: _showArchiveCardDialog,
                   );
                 }
 
                 return WeekTimelineView(
                   snapshot: state.snapshot,
                   onCardTap: _showEditSheet,
-                  onDeleteCard: _showDeleteDialog,
+                  onArchiveCard: _showArchiveCardDialog,
+                  onArchiveThread: _showArchiveThreadDialog,
                   onReschedule: _rescheduleCard,
                 );
               },
@@ -165,16 +172,91 @@ final class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
     );
   }
 
-  Future<void> _showDeleteDialog(TimelineCard card) {
+  Future<void> _showArchiveCardDialog(TimelineCard card) {
     return showDialog<void>(
       context: context,
       builder: (dialogContext) {
-        return DeleteCardDialog(
+        return ArchiveCardDialog(
           title: card.title,
-          isGoogleBacked: card.isGoogleBacked,
           onConfirm: () {
             Navigator.of(dialogContext).pop();
-            _deleteCard(card);
+            _archiveCard(card);
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _showArchiveThreadDialog(CalendarThread thread) {
+    return showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: const Text('Archive project?'),
+          content: Text(
+            '"${thread.name}" and its events can be restored for 30 days.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).maybePop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                Navigator.of(dialogContext).pop();
+                _archiveThread(thread);
+              },
+              child: const Text('Archive'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<void> _showArchiveView() {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetContext) {
+        return FutureBuilder<CalendarArchiveSnapshot>(
+          future: _controller.loadArchive(),
+          builder: (context, snapshot) {
+            if (snapshot.hasError) {
+              return SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Text(snapshot.error.toString()),
+                ),
+              );
+            }
+            final archive = snapshot.data;
+            if (archive == null) {
+              return const SizedBox(
+                height: 240,
+                child: Center(child: CircularProgressIndicator()),
+              );
+            }
+            return ArchiveView(
+              archive: archive,
+              now: DateTime.now().toUtc(),
+              onRestoreCard: (card) {
+                Navigator.of(sheetContext).pop();
+                _restoreCard(card);
+              },
+              onDeleteCardForever: (card) {
+                Navigator.of(sheetContext).pop();
+                _deleteCardForever(card);
+              },
+              onRestoreThread: (thread) {
+                Navigator.of(sheetContext).pop();
+                _restoreThread(thread);
+              },
+              onDeleteThreadForever: (thread) {
+                Navigator.of(sheetContext).pop();
+                _deleteThreadForever(thread);
+              },
+            );
           },
         );
       },
@@ -215,8 +297,28 @@ final class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
     await _runMutation(() => _controller.createCard(card));
   }
 
-  Future<void> _deleteCard(TimelineCard card) async {
-    await _runMutation(() => _controller.deleteCard(card.id));
+  Future<void> _archiveCard(TimelineCard card) async {
+    await _runMutation(() => _controller.archiveCard(card.id));
+  }
+
+  Future<void> _restoreCard(TimelineCard card) async {
+    await _runMutation(() => _controller.restoreCard(card.id));
+  }
+
+  Future<void> _deleteCardForever(TimelineCard card) async {
+    await _runMutation(() => _controller.deleteCardForever(card.id));
+  }
+
+  Future<void> _archiveThread(CalendarThread thread) async {
+    await _runMutation(() => _controller.archiveThread(thread.id));
+  }
+
+  Future<void> _restoreThread(CalendarThread thread) async {
+    await _runMutation(() => _controller.restoreThread(thread.id));
+  }
+
+  Future<void> _deleteThreadForever(CalendarThread thread) async {
+    await _runMutation(() => _controller.deleteThreadForever(thread.id));
   }
 
   Future<void> _rescheduleCard(

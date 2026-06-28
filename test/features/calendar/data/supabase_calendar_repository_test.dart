@@ -29,6 +29,21 @@ void main() {
     expect(thread.color.toARGB32(), 0xFF0284C7);
   });
 
+  test('thread row maps archive metadata', () {
+    final thread = SupabaseCalendarMapper.threadFromRow({
+      'id': 'thread-1',
+      'name': 'Wheat export',
+      'thread_group': 'Company work',
+      'color': '#7C3AED',
+      'archived_at': '2026-06-01T00:00:00.000Z',
+      'archive_expires_at': '2026-07-01T00:00:00.000Z',
+    });
+
+    expect(thread.archivedAt, DateTime.utc(2026, 6));
+    expect(thread.archiveExpiresAt, DateTime.utc(2026, 7));
+    expect(thread.isArchived, isTrue);
+  });
+
   test('card row maps to timeline card', () {
     final card = SupabaseCalendarMapper.cardFromRow({
       'id': 'card-1',
@@ -46,6 +61,27 @@ void main() {
     expect(card.id, 'card-1');
     expect(card.title, 'Supplier quote');
     expect(card.googleEventId, 'google-1');
+  });
+
+  test('card row maps archive metadata', () {
+    final card = SupabaseCalendarMapper.cardFromRow({
+      'id': 'card-1',
+      'thread_id': 'thread-1',
+      'title': 'Supplier quote',
+      'notes': 'Call before signing',
+      'kind': 'event',
+      'starts_at': '2026-05-19T10:00:00.000Z',
+      'ends_at': '2026-05-19T11:00:00.000Z',
+      'sync_status': 'synced',
+      'google_calendar_id': 'primary',
+      'google_event_id': 'google-1',
+      'archived_at': '2026-06-01T00:00:00.000Z',
+      'archive_expires_at': '2026-07-01T00:00:00.000Z',
+    });
+
+    expect(card.archivedAt, DateTime.utc(2026, 6));
+    expect(card.archiveExpiresAt, DateTime.utc(2026, 7));
+    expect(card.isArchived, isTrue);
   });
 
   test('card row maps all persisted sync statuses', () {
@@ -181,6 +217,20 @@ void main() {
     expect(row['sync_message'], 'create');
     expect(row['google_calendar_id'], 'primary');
     expect(row['google_event_id'], 'google-1');
+    expect(row['archived_at'], isNull);
+    expect(row['archive_expires_at'], isNull);
+  });
+
+  test('card maps archive metadata to row', () {
+    final archived = _existingCard().copyWith(
+      archivedAt: DateTime.utc(2026, 6),
+      archiveExpiresAt: DateTime.utc(2026, 7),
+    );
+
+    final row = SupabaseCalendarMapper.cardToRow(archived, 'owner-1');
+
+    expect(row['archived_at'], '2026-06-01T00:00:00.000Z');
+    expect(row['archive_expires_at'], '2026-07-01T00:00:00.000Z');
   });
 
   test('card maps all sync statuses to persisted values', () {
@@ -244,7 +294,52 @@ void main() {
     expect(gateway.loadedDependenciesForOwner, 'owner-1');
     expect(gateway.loadedCardsStartsAt, '2026-05-18T00:00:00.000Z');
     expect(gateway.loadedCardsEndsBefore, '2026-05-25T00:00:00.000Z');
+    expect(gateway.loadedOnlyVisibleThreads, isTrue);
+    expect(gateway.loadedOnlyVisibleCards, isTrue);
   });
+
+  test('repository loadWeek filters cards under hidden threads', () async {
+    final gateway = _FakeSupabaseCalendarGateway()
+      ..cards['hidden-card'] = _cardRow(
+        _existingCard().copyWith(id: 'hidden-card', threadId: 'hidden-thread'),
+      );
+    final repository = SupabaseCalendarRepository.withGateway(gateway);
+
+    final snapshot = await repository.loadWeek(DateTime.utc(2026, 5, 22));
+
+    expect(snapshot.threads.map((thread) => thread.id), ['thread-1']);
+    expect(snapshot.cards.map((card) => card.id), ['card-1']);
+  });
+
+  test(
+    'repository loadArchive returns recoverable cards and threads',
+    () async {
+      final gateway = _FakeSupabaseCalendarGateway()
+        ..cards['card-1'] = _cardRow(
+          _existingCard().copyWith(
+            archivedAt: DateTime.utc(2026, 6),
+            archiveExpiresAt: DateTime.utc(2026, 7),
+          ),
+        )
+        ..threads['thread-1'] = {
+          ..._threadRow(),
+          'archived_at': '2026-06-02T00:00:00.000Z',
+          'archive_expires_at': '2026-07-02T00:00:00.000Z',
+        };
+      final repository = SupabaseCalendarRepository.withGateway(
+        gateway,
+        clock: () => DateTime.utc(2026, 6, 15),
+      );
+
+      final archive = await repository.loadArchive();
+
+      expect(gateway.loadedArchiveCardsForOwner, 'owner-1');
+      expect(gateway.loadedArchiveThreadsForOwner, 'owner-1');
+      expect(gateway.loadedArchiveRecoverableAfter, '2026-06-15T00:00:00.000Z');
+      expect(archive.cards.single.id, 'card-1');
+      expect(archive.threads.single.id, 'thread-1');
+    },
+  );
 
   test('repository requires a signed-in user', () {
     final gateway = _FakeSupabaseCalendarGateway()..currentUserId = null;
@@ -520,6 +615,106 @@ void main() {
       );
     },
   );
+
+  test(
+    'archive card updates local archive columns without invoking Google sync',
+    () async {
+      final gateway = _FakeSupabaseCalendarGateway();
+      final repository = SupabaseCalendarRepository.withGateway(
+        gateway,
+        clock: () => DateTime.utc(2026, 6),
+      );
+
+      await repository.archiveCard('card-1');
+
+      expect(gateway.syncBodies, isEmpty);
+      expect(
+        gateway.updatedCards.single.row['archived_at'],
+        '2026-06-01T00:00:00.000Z',
+      );
+      expect(
+        gateway.updatedCards.single.row['archive_expires_at'],
+        '2026-07-01T00:00:00.000Z',
+      );
+      expect(
+        gateway.updatedCards.single.row['google_event_id'],
+        'google-existing-1',
+      );
+    },
+  );
+
+  test(
+    'restore card clears archive columns without invoking Google sync',
+    () async {
+      final gateway = _FakeSupabaseCalendarGateway()
+        ..cards['card-1'] = _cardRow(
+          _existingCard().copyWith(
+            archivedAt: DateTime.utc(2026, 6),
+            archiveExpiresAt: DateTime.utc(2026, 7),
+          ),
+        );
+      final repository = SupabaseCalendarRepository.withGateway(gateway);
+
+      await repository.restoreCard('card-1');
+
+      expect(gateway.syncBodies, isEmpty);
+      expect(gateway.updatedCards.single.row['archived_at'], isNull);
+      expect(gateway.updatedCards.single.row['archive_expires_at'], isNull);
+      expect(
+        gateway.updatedCards.single.row['google_event_id'],
+        'google-existing-1',
+      );
+    },
+  );
+
+  test(
+    'delete card forever deletes local row without invoking Google sync',
+    () async {
+      final gateway = _FakeSupabaseCalendarGateway();
+      final repository = SupabaseCalendarRepository.withGateway(gateway);
+
+      await repository.deleteCardForever('card-1');
+
+      expect(gateway.syncBodies, isEmpty);
+      expect(gateway.deletedCards, ['card-1']);
+    },
+  );
+
+  test('archive and restore thread update local archive columns', () async {
+    final gateway = _FakeSupabaseCalendarGateway();
+    final repository = SupabaseCalendarRepository.withGateway(
+      gateway,
+      clock: () => DateTime.utc(2026, 6),
+    );
+
+    await repository.archiveThread('thread-1');
+    await repository.restoreThread('thread-1');
+
+    expect(gateway.syncBodies, isEmpty);
+    expect(
+      gateway.updatedThreads.first.row['archived_at'],
+      '2026-06-01T00:00:00.000Z',
+    );
+    expect(
+      gateway.updatedThreads.first.row['archive_expires_at'],
+      '2026-07-01T00:00:00.000Z',
+    );
+    expect(gateway.updatedThreads.last.row['archived_at'], isNull);
+    expect(gateway.updatedThreads.last.row['archive_expires_at'], isNull);
+  });
+
+  test(
+    'delete thread forever deletes local thread without invoking Google sync',
+    () async {
+      final gateway = _FakeSupabaseCalendarGateway();
+      final repository = SupabaseCalendarRepository.withGateway(gateway);
+
+      await repository.deleteThreadForever('thread-1');
+
+      expect(gateway.syncBodies, isEmpty);
+      expect(gateway.deletedThreads, ['thread-1']);
+    },
+  );
 }
 
 TimelineCard _cardWithSyncStatus(SyncStatus syncStatus) {
@@ -585,8 +780,21 @@ final class _UpdatedCardCall {
   final Map<String, dynamic> row;
 }
 
+final class _UpdatedThreadCall {
+  const _UpdatedThreadCall({
+    required this.id,
+    required this.ownerId,
+    required this.row,
+  });
+
+  final String id;
+  final String ownerId;
+  final Map<String, dynamic> row;
+}
+
 final class _FakeSupabaseCalendarGateway implements SupabaseCalendarGateway {
   _FakeSupabaseCalendarGateway() {
+    threads['thread-1'] = _threadRow();
     cards['card-1'] = _cardRow(_existingCard());
   }
 
@@ -604,24 +812,40 @@ final class _FakeSupabaseCalendarGateway implements SupabaseCalendarGateway {
   final failUpdateCallNumbers = <int>{};
   Object updateError = StateError('local update failed');
 
+  final threads = <String, Map<String, dynamic>>{};
   final cards = <String, Map<String, dynamic>>{};
   final insertedCards = <Map<String, dynamic>>[];
   final updatedCards = <_UpdatedCardCall>[];
+  final updatedThreads = <_UpdatedThreadCall>[];
   final deletedCards = <String>[];
+  final deletedThreads = <String>[];
   final syncBodies = <Map<String, dynamic>>[];
   final loadedCardIds = <String>[];
   var _updateCallCount = 0;
 
   String? loadedThreadsForOwner;
+  bool? loadedOnlyVisibleThreads;
   String? loadedCardsForOwner;
   String? loadedCardsStartsAt;
   String? loadedCardsEndsBefore;
+  bool? loadedOnlyVisibleCards;
   String? loadedDependenciesForOwner;
+  String? loadedArchiveCardsForOwner;
+  String? loadedArchiveThreadsForOwner;
+  String? loadedArchiveRecoverableAfter;
 
   @override
-  Future<List<Map<String, dynamic>>> loadThreadRows(String ownerId) async {
+  Future<List<Map<String, dynamic>>> loadThreadRows(
+    String ownerId, {
+    required bool onlyVisible,
+  }) async {
     loadedThreadsForOwner = ownerId;
-    return [_threadRow()];
+    loadedOnlyVisibleThreads = onlyVisible;
+    return [
+      for (final row in threads.values)
+        if (!onlyVisible || row['archived_at'] == null)
+          Map<String, dynamic>.from(row),
+    ];
   }
 
   @override
@@ -629,11 +853,45 @@ final class _FakeSupabaseCalendarGateway implements SupabaseCalendarGateway {
     required String ownerId,
     required String startsAt,
     required String endsBefore,
+    required bool onlyVisible,
   }) async {
     loadedCardsForOwner = ownerId;
     loadedCardsStartsAt = startsAt;
     loadedCardsEndsBefore = endsBefore;
-    return [Map<String, dynamic>.from(cards['card-1']!)];
+    loadedOnlyVisibleCards = onlyVisible;
+    return [
+      for (final row in cards.values)
+        if (!onlyVisible || row['archived_at'] == null)
+          Map<String, dynamic>.from(row),
+    ];
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> loadArchivedCardRows({
+    required String ownerId,
+    required String recoverableAfter,
+  }) async {
+    loadedArchiveCardsForOwner = ownerId;
+    loadedArchiveRecoverableAfter = recoverableAfter;
+    return [
+      for (final row in cards.values)
+        if (_isRecoverable(row, recoverableAfter))
+          Map<String, dynamic>.from(row),
+    ];
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> loadArchivedThreadRows({
+    required String ownerId,
+    required String recoverableAfter,
+  }) async {
+    loadedArchiveThreadsForOwner = ownerId;
+    loadedArchiveRecoverableAfter = recoverableAfter;
+    return [
+      for (final row in threads.values)
+        if (_isRecoverable(row, recoverableAfter))
+          Map<String, dynamic>.from(row),
+    ];
   }
 
   @override
@@ -649,6 +907,14 @@ final class _FakeSupabaseCalendarGateway implements SupabaseCalendarGateway {
   }) async {
     loadedCardIds.add(cardId);
     return Map<String, dynamic>.from(cards[cardId]!);
+  }
+
+  @override
+  Future<Map<String, dynamic>> loadThread({
+    required String threadId,
+    required String ownerId,
+  }) async {
+    return Map<String, dynamic>.from(threads[threadId]!);
   }
 
   @override
@@ -683,6 +949,30 @@ final class _FakeSupabaseCalendarGateway implements SupabaseCalendarGateway {
   }
 
   @override
+  Future<Map<String, dynamic>> updateThread({
+    required String id,
+    required String ownerId,
+    required Map<String, dynamic> row,
+  }) async {
+    final update = Map<String, dynamic>.from(row);
+    updatedThreads.add(
+      _UpdatedThreadCall(id: id, ownerId: ownerId, row: update),
+    );
+    final stored = {...threads[id]!, ...update};
+    threads[id] = stored;
+    return Map<String, dynamic>.from(stored);
+  }
+
+  @override
+  Future<void> deleteThread({
+    required String id,
+    required String ownerId,
+  }) async {
+    deletedThreads.add(id);
+    threads.remove(id);
+  }
+
+  @override
   Future<Object?> invokeFunction(
     String name, {
     required Map<String, dynamic> body,
@@ -696,5 +986,16 @@ final class _FakeSupabaseCalendarGateway implements SupabaseCalendarGateway {
       return syncResponses.removeAt(0);
     }
     return syncResponse;
+  }
+
+  bool _isRecoverable(Map<String, dynamic> row, String recoverableAfter) {
+    final archivedAt = row['archived_at'];
+    final archiveExpiresAt = row['archive_expires_at'];
+    if (archivedAt == null || archiveExpiresAt == null) {
+      return false;
+    }
+    return DateTime.parse(
+      archiveExpiresAt as String,
+    ).isAfter(DateTime.parse(recoverableAfter));
   }
 }

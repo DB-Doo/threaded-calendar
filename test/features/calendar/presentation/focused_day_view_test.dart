@@ -24,14 +24,14 @@ void main() {
     expect(find.text('Designer started poster'), findsNothing);
   });
 
-  testWidgets('mobile cards expose edit and delete callbacks', (tester) async {
+  testWidgets('mobile cards expose edit and archive callbacks', (tester) async {
     String? tappedCardId;
-    String? deletedCardId;
+    String? archivedCardId;
 
     await _pumpFocusedDay(
       tester,
       onCardTap: (card) => tappedCardId = card.id,
-      onDeleteCard: (card) => deletedCardId = card.id,
+      onArchiveCard: (card) => archivedCardId = card.id,
     );
 
     await tester.tap(find.text('First draft received'));
@@ -46,12 +46,12 @@ void main() {
           of: find.text('First draft received'),
           matching: find.byType(Card),
         ),
-        matching: find.byTooltip('Delete'),
+        matching: find.byTooltip('Archive'),
       ),
     );
     await tester.pumpAndSettle();
 
-    expect(deletedCardId, 'draft');
+    expect(archivedCardId, 'draft');
     expect(tappedCardId, isNull);
   });
 
@@ -171,7 +171,7 @@ Future<void> _pumpFocusedDay(
   DateTime? selectedDate,
   Size surfaceSize = const Size(390, 844),
   ValueChanged<TimelineCard>? onCardTap,
-  ValueChanged<TimelineCard>? onDeleteCard,
+  ValueChanged<TimelineCard>? onArchiveCard,
 }) async {
   await tester.binding.setSurfaceSize(surfaceSize);
   addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -185,7 +185,7 @@ Future<void> _pumpFocusedDay(
           snapshot: resolvedSnapshot,
           selectedDate: selectedDate ?? DateTime.utc(2026, 5, 22),
           onCardTap: onCardTap,
-          onDeleteCard: onDeleteCard,
+          onArchiveCard: onArchiveCard,
         ),
       ),
     ),

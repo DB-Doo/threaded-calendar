@@ -7,14 +7,14 @@ final class TimelineCardView extends StatelessWidget {
     required this.card,
     required this.thread,
     this.onTap,
-    this.onDelete,
+    this.onArchive,
     super.key,
   });
 
   final TimelineCard card;
   final CalendarThread thread;
   final VoidCallback? onTap;
-  final VoidCallback? onDelete;
+  final VoidCallback? onArchive;
 
   @override
   Widget build(BuildContext context) {
@@ -62,16 +62,16 @@ final class TimelineCardView extends StatelessWidget {
                               style: const TextStyle(fontSize: 12, height: 1.1),
                             ),
                           ),
-                          if (onDelete != null)
+                          if (onArchive != null)
                             Align(
                               alignment: Alignment.centerRight,
                               child: IconButton(
-                                tooltip: 'Delete',
+                                tooltip: 'Archive',
                                 icon: const Icon(
-                                  Icons.delete_outline,
+                                  Icons.archive_outlined,
                                   size: 16,
                                 ),
-                                onPressed: onDelete,
+                                onPressed: onArchive,
                                 padding: EdgeInsets.zero,
                                 constraints: const BoxConstraints.tightFor(
                                   width: 24,

@@ -1,3 +1,5 @@
+import 'dart:ui' show Color;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:threaded_calendar/features/calendar/domain/calendar_models.dart';
 
@@ -74,4 +76,56 @@ void main() {
     expect(cleared.googleEventId, isNull);
     expect(cleared.requiresDeleteConfirmation, isFalse);
   });
+
+  test('timeline cards expose and clear archive metadata', () {
+    final archivedAt = DateTime.utc(2026, 6, 1, 12);
+    final expiresAt = DateTime.utc(2026, 7, 1, 12);
+    final card = _sampleCard().copyWith(
+      archivedAt: archivedAt,
+      archiveExpiresAt: expiresAt,
+    );
+
+    expect(card.isArchived, isTrue);
+    expect(card.archivedAt, archivedAt);
+    expect(card.archiveExpiresAt, expiresAt);
+
+    final restored = card.copyWith(archivedAt: null, archiveExpiresAt: null);
+
+    expect(restored.isArchived, isFalse);
+    expect(restored.archivedAt, isNull);
+    expect(restored.archiveExpiresAt, isNull);
+  });
+
+  test('calendar threads expose and clear archive metadata', () {
+    final archivedAt = DateTime.utc(2026, 6, 1, 12);
+    final expiresAt = DateTime.utc(2026, 7, 1, 12);
+    final thread = const CalendarThread(
+      id: 'thread-1',
+      name: 'Wheat export',
+      group: 'Company work',
+      color: Color(0xFF7C3AED),
+    ).copyWith(archivedAt: archivedAt, archiveExpiresAt: expiresAt);
+
+    expect(thread.isArchived, isTrue);
+    expect(thread.archivedAt, archivedAt);
+    expect(thread.archiveExpiresAt, expiresAt);
+
+    final restored = thread.copyWith(archivedAt: null, archiveExpiresAt: null);
+
+    expect(restored.isArchived, isFalse);
+    expect(restored.archivedAt, isNull);
+    expect(restored.archiveExpiresAt, isNull);
+  });
+}
+
+TimelineCard _sampleCard() {
+  return TimelineCard(
+    id: 'card-archive',
+    threadId: 'thread-1',
+    title: 'Archive me',
+    start: DateTime.utc(2026, 5, 23, 9),
+    end: DateTime.utc(2026, 5, 23, 10),
+    kind: TimelineCardKind.task,
+    syncStatus: const SyncStatus.synced(),
+  );
 }
