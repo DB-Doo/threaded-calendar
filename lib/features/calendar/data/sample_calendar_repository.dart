@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'dart:ui' show Color;
 
 import '../domain/calendar_models.dart';
 import 'calendar_repository.dart';
@@ -25,8 +25,11 @@ final class SampleCalendarRepository implements CalendarRepository {
 
   @override
   Future<TimelineCard> createCard(TimelineCard card) async {
-    _cards.add(card.copyWith(syncStatus: const SyncStatus.pending('create')));
-    return card;
+    final created = card.copyWith(
+      syncStatus: const SyncStatus.pending('create'),
+    );
+    _cards.add(created);
+    return created;
   }
 
   @override
@@ -51,13 +54,24 @@ final class SampleCalendarRepository implements CalendarRepository {
     if (index == -1) {
       throw StateError('Card not found: $cardId');
     }
-    _cards[index] = _cards[index].rescheduled(start: start, end: end);
+    _cards[index] = _cards[index]
+        .rescheduled(start: start, end: end)
+        .copyWith(syncStatus: const SyncStatus.pending('update'));
     return _cards[index];
   }
 
   @override
   Future<void> deleteCard(String cardId) async {
-    _cards.removeWhere((card) => card.id == cardId);
+    final index = _cards.indexWhere((card) => card.id == cardId);
+    if (index == -1) {
+      throw StateError('Card not found: $cardId');
+    }
+    _cards.removeAt(index);
+    _dependencies.removeWhere(
+      (dependency) =>
+          dependency.sourceCardId == cardId ||
+          dependency.targetCardId == cardId,
+    );
   }
 }
 
@@ -154,18 +168,18 @@ List<TimelineCard> _buildCards() {
 }
 
 List<DependencyLink> _buildDependencies() {
-  return const [
-    DependencyLink(
+  return [
+    const DependencyLink(
       id: 'request-to-quote',
       sourceCardId: 'request',
       targetCardId: 'quote',
     ),
-    DependencyLink(
+    const DependencyLink(
       id: 'quote-to-contract',
       sourceCardId: 'quote',
       targetCardId: 'contract',
     ),
-    DependencyLink(
+    const DependencyLink(
       id: 'poster-to-draft',
       sourceCardId: 'poster',
       targetCardId: 'draft',
