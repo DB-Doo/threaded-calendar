@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:threaded_calendar/features/calendar/presentation/calendar_home_screen.dart';
 import 'package:threaded_calendar/features/calendar/presentation/delete_card_dialog.dart';
 import 'package:threaded_calendar/features/calendar/presentation/edit_card_sheet.dart';
+import 'package:threaded_calendar/features/calendar/presentation/mobile/focused_day_view.dart';
 import 'package:threaded_calendar/features/calendar/presentation/timeline/timeline_card_view.dart';
 import 'package:threaded_calendar/features/calendar/presentation/timeline/week_timeline_view.dart';
 
@@ -81,6 +82,43 @@ void main() {
       moreOrLessEquals(WeekTimelineView.cardHorizontalInset, epsilon: 0.01),
     );
   });
+
+  testWidgets(
+    'narrow layout uses focused day view and keeps actions reachable',
+    (tester) async {
+      await _pumpHome(tester, surfaceSize: const Size(390, 844));
+
+      expect(find.byType(FocusedDayView), findsOneWidget);
+      expect(find.byType(WeekTimelineView), findsNothing);
+      expect(find.text('First draft received'), findsOneWidget);
+      expect(find.text('Supplier quote'), findsNothing);
+      expect(find.byTooltip('Create sample card'), findsOneWidget);
+
+      await tester.tap(find.text('First draft received'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(EditCardSheet), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField), 'Updated mobile draft');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Updated mobile draft'), findsOneWidget);
+
+      await tester.tap(
+        find.descendant(
+          of: find.ancestor(
+            of: find.text('Updated mobile draft'),
+            matching: find.byType(Card),
+          ),
+          matching: find.byTooltip('Delete'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(DeleteCardDialog), findsOneWidget);
+    },
+  );
 }
 
 Finder _timelineCard(String id) {
@@ -100,8 +138,11 @@ double _dayColumnLeft(WidgetTester tester, String dayLabel) {
   return tester.getCenter(find.text(dayLabel)).dx - _dayWidth(tester) / 2;
 }
 
-Future<void> _pumpHome(WidgetTester tester) async {
-  await tester.binding.setSurfaceSize(const Size(1200, 800));
+Future<void> _pumpHome(
+  WidgetTester tester, {
+  Size surfaceSize = const Size(1200, 800),
+}) async {
+  await tester.binding.setSurfaceSize(surfaceSize);
   addTearDown(() => tester.binding.setSurfaceSize(null));
 
   await tester.pumpWidget(const MaterialApp(home: CalendarHomeScreen()));

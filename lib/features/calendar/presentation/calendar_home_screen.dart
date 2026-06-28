@@ -1,14 +1,18 @@
 import 'package:flutter/material.dart';
 
 import '../application/calendar_controller.dart';
+import '../data/calendar_repository.dart';
 import '../data/sample_calendar_repository.dart';
 import '../domain/calendar_models.dart';
 import 'delete_card_dialog.dart';
 import 'edit_card_sheet.dart';
+import 'mobile/focused_day_view.dart';
 import 'timeline/week_timeline_view.dart';
 
 final class CalendarHomeScreen extends StatefulWidget {
-  const CalendarHomeScreen({super.key});
+  const CalendarHomeScreen({this.repository, super.key});
+
+  final CalendarRepository? repository;
 
   @override
   State<CalendarHomeScreen> createState() => _CalendarHomeScreenState();
@@ -17,15 +21,16 @@ final class CalendarHomeScreen extends StatefulWidget {
 final class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
   static final DateTime _visibleDate = DateTime.utc(2026, 5, 22);
 
-  late final CalendarController _controller = CalendarController(
-    SampleCalendarRepository(),
-  );
+  late final CalendarController _controller;
   CalendarState? _state;
   Object? _error;
 
   @override
   void initState() {
     super.initState();
+    _controller = CalendarController(
+      widget.repository ?? SampleCalendarRepository(),
+    );
     _load();
   }
 
@@ -33,6 +38,24 @@ final class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
   Widget build(BuildContext context) {
     final state = _state;
     if (state == null) {
+      if (_error case final error?) {
+        return Scaffold(
+          appBar: AppBar(title: const Text('May 2026')),
+          body: Column(
+            children: [
+              MaterialBanner(
+                content: Text(error.toString()),
+                actions: [
+                  TextButton(onPressed: _load, child: const Text('Retry')),
+                ],
+              ),
+              const Expanded(
+                child: Center(child: Text('Calendar failed to load')),
+              ),
+            ],
+          ),
+        );
+      }
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
 
@@ -43,7 +66,7 @@ final class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
           IconButton(
             tooltip: 'Create sample card',
             icon: const Icon(Icons.add),
-            onPressed: _showCreateSheet,
+            onPressed: state.snapshot.threads.isEmpty ? null : _showCreateSheet,
           ),
         ],
       ),
@@ -60,11 +83,24 @@ final class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
               ],
             ),
           Expanded(
-            child: WeekTimelineView(
-              snapshot: state.snapshot,
-              onCardTap: _showEditSheet,
-              onDeleteCard: _showDeleteDialog,
-              onReschedule: _rescheduleCard,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                if (constraints.maxWidth < 700) {
+                  return FocusedDayView(
+                    snapshot: state.snapshot,
+                    selectedDate: state.visibleDate,
+                    onCardTap: _showEditSheet,
+                    onDeleteCard: _showDeleteDialog,
+                  );
+                }
+
+                return WeekTimelineView(
+                  snapshot: state.snapshot,
+                  onCardTap: _showEditSheet,
+                  onDeleteCard: _showDeleteDialog,
+                  onReschedule: _rescheduleCard,
+                );
+              },
             ),
           ),
         ],
@@ -147,7 +183,7 @@ final class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
 
   Future<void> _createSampleCard(String title) async {
     final state = _state;
-    if (state == null || title.isEmpty) {
+    if (state == null || state.snapshot.threads.isEmpty || title.isEmpty) {
       return;
     }
     final thread = state.snapshot.threads.first;
