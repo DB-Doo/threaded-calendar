@@ -1,15 +1,28 @@
 import 'package:flutter/material.dart';
 
 import '../../data/calendar_repository.dart';
+import '../../domain/calendar_models.dart';
 import 'day_header.dart';
 import 'dependency_layer.dart';
 import 'thread_sidebar.dart';
 import 'timeline_card_view.dart';
 
+typedef TimelineCardAction = void Function(TimelineCard card);
+typedef TimelineCardReschedule = void Function(String cardId, DateTime start);
+
 final class WeekTimelineView extends StatelessWidget {
-  const WeekTimelineView({required this.snapshot, super.key});
+  const WeekTimelineView({
+    required this.snapshot,
+    this.onCardTap,
+    this.onDeleteCard,
+    this.onReschedule,
+    super.key,
+  });
 
   final CalendarSnapshot snapshot;
+  final TimelineCardAction? onCardTap;
+  final TimelineCardAction? onDeleteCard;
+  final TimelineCardReschedule? onReschedule;
 
   static const double sidebarWidth = 180;
   static const double headerHeight = 56;
@@ -37,6 +50,9 @@ final class WeekTimelineView extends StatelessWidget {
             builder: (context, constraints) {
               final dayWidth = constraints.maxWidth / days.length;
               final cardRects = _cardRects(days, dayWidth);
+              final cardsById = {
+                for (final card in snapshot.cards) card.id: card,
+              };
 
               return Column(
                 children: [
@@ -53,10 +69,14 @@ final class WeekTimelineView extends StatelessWidget {
                           selectedDay: snapshot.visibleDate,
                           rowCount: snapshot.threads.length,
                           dayWidth: dayWidth,
+                          cardsById: cardsById,
+                          onReschedule: onReschedule,
                         ),
-                        DependencyLayer(
-                          dependencies: snapshot.dependencies,
-                          cardRects: cardRects,
+                        IgnorePointer(
+                          child: DependencyLayer(
+                            dependencies: snapshot.dependencies,
+                            cardRects: cardRects,
+                          ),
                         ),
                         for (final card in snapshot.cards)
                           if (cardRects[card.id] case final rect?)
@@ -65,10 +85,42 @@ final class WeekTimelineView extends StatelessWidget {
                               top: rect.top,
                               width: rect.width,
                               height: rect.height,
-                              child: TimelineCardView(
-                                card: card,
-                                thread: snapshot.threads.firstWhere(
-                                  (thread) => thread.id == card.threadId,
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () => onCardTap?.call(card),
+                                child: Draggable<String>(
+                                  data: card.id,
+                                  feedback: Material(
+                                    type: MaterialType.transparency,
+                                    child: SizedBox(
+                                      width: rect.width,
+                                      height: rect.height,
+                                      child: TimelineCardView(
+                                        card: card,
+                                        thread: snapshot.threads.firstWhere(
+                                          (thread) =>
+                                              thread.id == card.threadId,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  childWhenDragging: Opacity(
+                                    opacity: 0.4,
+                                    child: TimelineCardView(
+                                      card: card,
+                                      thread: snapshot.threads.firstWhere(
+                                        (thread) => thread.id == card.threadId,
+                                      ),
+                                      onDelete: () => onDeleteCard?.call(card),
+                                    ),
+                                  ),
+                                  child: TimelineCardView(
+                                    card: card,
+                                    thread: snapshot.threads.firstWhere(
+                                      (thread) => thread.id == card.threadId,
+                                    ),
+                                    onDelete: () => onDeleteCard?.call(card),
+                                  ),
                                 ),
                               ),
                             ),
@@ -134,12 +186,16 @@ final class _GridBackground extends StatelessWidget {
     required this.selectedDay,
     required this.rowCount,
     required this.dayWidth,
+    required this.cardsById,
+    required this.onReschedule,
   });
 
   final List<DateTime> days;
   final DateTime selectedDay;
   final int rowCount;
   final double dayWidth;
+  final Map<String, TimelineCard> cardsById;
+  final TimelineCardReschedule? onReschedule;
 
   @override
   Widget build(BuildContext context) {
@@ -160,14 +216,30 @@ final class _GridBackground extends StatelessWidget {
               child: Column(
                 children: [
                   for (var i = 0; i < rowCount; i++)
-                    const SizedBox(
+                    SizedBox(
+                      width: double.infinity,
                       height: WeekTimelineView.rowHeight,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          border: Border(
-                            bottom: BorderSide(color: Color(0xFFE2E8F0)),
-                          ),
-                        ),
+                      child: DragTarget<String>(
+                        onWillAcceptWithDetails: (_) => onReschedule != null,
+                        onAcceptWithDetails: (details) {
+                          final card = cardsById[details.data];
+                          if (card == null) {
+                            return;
+                          }
+                          onReschedule?.call(
+                            details.data,
+                            _startOnDay(card.start, day),
+                          );
+                        },
+                        builder: (context, candidateData, rejectedData) {
+                          return const DecoratedBox(
+                            decoration: BoxDecoration(
+                              border: Border(
+                                bottom: BorderSide(color: Color(0xFFE2E8F0)),
+                              ),
+                            ),
+                          );
+                        },
                       ),
                     ),
                 ],
@@ -175,6 +247,19 @@ final class _GridBackground extends StatelessWidget {
             ),
           ),
       ],
+    );
+  }
+
+  DateTime _startOnDay(DateTime start, DateTime day) {
+    return DateTime.utc(
+      day.year,
+      day.month,
+      day.day,
+      start.hour,
+      start.minute,
+      start.second,
+      start.millisecond,
+      start.microsecond,
     );
   }
 

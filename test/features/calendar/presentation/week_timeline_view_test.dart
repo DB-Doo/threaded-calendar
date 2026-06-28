@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:threaded_calendar/features/calendar/data/sample_calendar_repository.dart';
+import 'package:threaded_calendar/features/calendar/domain/calendar_models.dart';
 import 'package:threaded_calendar/features/calendar/presentation/timeline/dependency_layer.dart';
 import 'package:threaded_calendar/features/calendar/presentation/timeline/timeline_card_view.dart';
 import 'package:threaded_calendar/features/calendar/presentation/timeline/week_timeline_view.dart';
@@ -81,6 +82,46 @@ void main() {
       lessThanOrEqualTo(fridayColumnLeft + dayWidth + 0.01),
     );
   });
+
+  testWidgets('card callbacks support edit, delete, and drag reschedule', (
+    tester,
+  ) async {
+    String? tappedCardId;
+    String? deletedCardId;
+    String? rescheduledCardId;
+    DateTime? rescheduledStart;
+
+    await _pumpWeek(
+      tester,
+      onCardTap: (card) => tappedCardId = card.id,
+      onDeleteCard: (card) => deletedCardId = card.id,
+      onReschedule: (cardId, start) {
+        rescheduledCardId = cardId;
+        rescheduledStart = start;
+      },
+    );
+
+    await tester.tap(find.text('Supplier quote'));
+    await tester.pumpAndSettle();
+
+    expect(tappedCardId, 'quote');
+
+    await tester.tap(
+      find.descendant(
+        of: _timelineCard('quote'),
+        matching: find.byTooltip('Delete'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(deletedCardId, 'quote');
+
+    await tester.drag(_timelineCard('quote'), Offset(_dayWidth(tester) * 2, 0));
+    await tester.pumpAndSettle();
+
+    expect(rescheduledCardId, 'quote');
+    expect(rescheduledStart, DateTime.utc(2026, 5, 21, 10));
+  });
 }
 
 final Finder _dependencyPaint = find.byWidgetPredicate(
@@ -108,6 +149,9 @@ Future<void> _pumpWeek(
   WidgetTester tester, {
   Size surfaceSize = const Size(1200, 800),
   DateTime? visibleDate,
+  ValueChanged<TimelineCard>? onCardTap,
+  ValueChanged<TimelineCard>? onDeleteCard,
+  void Function(String cardId, DateTime start)? onReschedule,
 }) async {
   await tester.binding.setSurfaceSize(surfaceSize);
   addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -122,7 +166,12 @@ Future<void> _pumpWeek(
         body: SizedBox(
           width: surfaceSize.width,
           height: surfaceSize.height,
-          child: WeekTimelineView(snapshot: snapshot),
+          child: WeekTimelineView(
+            snapshot: snapshot,
+            onCardTap: onCardTap,
+            onDeleteCard: onDeleteCard,
+            onReschedule: onReschedule,
+          ),
         ),
       ),
     ),

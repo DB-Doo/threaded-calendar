@@ -1,4 +1,5 @@
 import '../data/calendar_repository.dart';
+import '../domain/calendar_models.dart';
 
 final class CalendarState {
   const CalendarState({
@@ -34,6 +35,18 @@ final class CalendarController {
     return current;
   }
 
+  Future<void> createCard(TimelineCard card) async {
+    final visibleDate = current.visibleDate;
+    await _repository.createCard(card);
+    await load(visibleDate);
+  }
+
+  Future<void> updateCard(TimelineCard card) async {
+    final visibleDate = current.visibleDate;
+    await _repository.updateCard(card);
+    await load(visibleDate);
+  }
+
   Future<void> rescheduleCard({
     required String cardId,
     required DateTime start,
@@ -41,6 +54,12 @@ final class CalendarController {
   }) async {
     final visibleDate = current.visibleDate;
     await _repository.rescheduleCard(cardId: cardId, start: start, end: end);
+    await load(visibleDate);
+  }
+
+  Future<void> deleteCard(String cardId) async {
+    final visibleDate = current.visibleDate;
+    await _repository.deleteCard(cardId);
     await load(visibleDate);
   }
 }
