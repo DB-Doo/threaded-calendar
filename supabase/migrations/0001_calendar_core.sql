@@ -2,7 +2,7 @@ create extension if not exists "pgcrypto";
 
 create table public.calendar_threads (
   id uuid primary key default gen_random_uuid(),
-  owner_id uuid not null,
+  owner_id uuid not null references auth.users(id) on delete cascade,
   name text not null,
   thread_group text not null,
   color text not null,
@@ -13,7 +13,7 @@ create table public.calendar_threads (
 
 create table public.timeline_cards (
   id uuid primary key default gen_random_uuid(),
-  owner_id uuid not null,
+  owner_id uuid not null references auth.users(id) on delete cascade,
   thread_id uuid not null,
   title text not null,
   notes text,
@@ -32,7 +32,7 @@ create table public.timeline_cards (
 
 create table public.dependency_links (
   id uuid primary key default gen_random_uuid(),
-  owner_id uuid not null,
+  owner_id uuid not null references auth.users(id) on delete cascade,
   source_card_id uuid not null,
   target_card_id uuid not null,
   created_at timestamptz not null default now(),
@@ -44,7 +44,7 @@ create table public.dependency_links (
 
 create table public.calendar_sync_states (
   id uuid primary key default gen_random_uuid(),
-  owner_id uuid not null,
+  owner_id uuid not null references auth.users(id) on delete cascade,
   google_calendar_id text not null,
   sync_token text,
   synced_through timestamptz,
@@ -55,7 +55,7 @@ create table public.calendar_sync_states (
 
 create table public.conflict_records (
   id uuid primary key default gen_random_uuid(),
-  owner_id uuid not null,
+  owner_id uuid not null references auth.users(id) on delete cascade,
   card_id uuid not null,
   message text not null,
   google_payload jsonb,
@@ -70,6 +70,22 @@ alter table public.timeline_cards enable row level security;
 alter table public.dependency_links enable row level security;
 alter table public.calendar_sync_states enable row level security;
 alter table public.conflict_records enable row level security;
+
+create index timeline_cards_owner_thread_idx
+on public.timeline_cards (owner_id, thread_id);
+
+create unique index timeline_cards_google_event_unique_idx
+on public.timeline_cards (owner_id, google_calendar_id, google_event_id)
+where google_event_id is not null;
+
+create index dependency_links_owner_source_idx
+on public.dependency_links (owner_id, source_card_id);
+
+create index dependency_links_owner_target_idx
+on public.dependency_links (owner_id, target_card_id);
+
+create index conflict_records_owner_card_idx
+on public.conflict_records (owner_id, card_id);
 
 create policy "calendar_threads_owner_access"
 on public.calendar_threads for all
