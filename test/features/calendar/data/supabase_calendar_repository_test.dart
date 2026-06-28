@@ -97,6 +97,24 @@ void main() {
     );
   });
 
+  test('card row normalizes offset timestamps to utc instants', () {
+    final card = SupabaseCalendarMapper.cardFromRow({
+      'id': 'card-1',
+      'thread_id': 'thread-1',
+      'title': 'Supplier quote',
+      'notes': null,
+      'kind': 'event',
+      'starts_at': '2026-05-19T05:00:00.000-05:00',
+      'ends_at': '2026-05-19T06:00:00.000-05:00',
+      'sync_status': 'synced',
+      'google_calendar_id': null,
+      'google_event_id': null,
+    });
+
+    expect(card.start, DateTime.utc(2026, 5, 19, 10));
+    expect(card.end, DateTime.utc(2026, 5, 19, 11));
+  });
+
   test('dependency row maps to dependency link', () {
     final dependency = SupabaseCalendarMapper.dependencyFromRow({
       'id': 'dependency-1',

@@ -289,6 +289,7 @@ final class _MobileTimelineCard extends StatelessWidget {
                         ),
                       ),
                       if (card.syncStatus.isPending ||
+                          card.syncStatus.isFailed ||
                           card.syncStatus.isConflict)
                         Padding(
                           padding: const EdgeInsets.only(top: 8),
@@ -334,9 +335,15 @@ final class _SyncPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isConflict = syncStatus.isConflict;
-    final color = isConflict
+    final isFailed = syncStatus.isFailed;
+    final color = isConflict || isFailed
         ? const Color(0xFFB91C1C)
         : const Color(0xFFB45309);
+    final label = isFailed
+        ? 'Failed'
+        : isConflict
+        ? 'Conflict'
+        : 'Pending';
 
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -346,7 +353,7 @@ final class _SyncPill extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         child: Text(
-          isConflict ? 'Conflict' : 'Pending',
+          label,
           style: TextStyle(
             color: color,
             fontSize: 12,

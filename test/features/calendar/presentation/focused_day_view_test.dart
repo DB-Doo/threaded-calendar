@@ -98,6 +98,35 @@ void main() {
     expect(find.text('1:15 AM'), findsOneWidget);
   });
 
+  testWidgets('failed mobile cards show a failed sync marker', (tester) async {
+    final snapshot = _snapshotWith(
+      threads: const [
+        CalendarThread(
+          id: 'personal',
+          name: 'Personal',
+          group: 'Personal',
+          color: Color(0xFF0F766E),
+        ),
+      ],
+      cards: [
+        TimelineCard(
+          id: 'failed-card',
+          threadId: 'personal',
+          title: 'Failed follow up',
+          start: DateTime.utc(2026, 5, 22, 9),
+          end: DateTime.utc(2026, 5, 22, 10),
+          kind: TimelineCardKind.task,
+          syncStatus: const SyncStatus.failed('network'),
+        ),
+      ],
+    );
+
+    await _pumpFocusedDay(tester, snapshot: snapshot);
+
+    expect(find.text('Failed follow up'), findsOneWidget);
+    expect(find.text('Failed'), findsOneWidget);
+  });
+
   testWidgets('long thread names ellipsize on narrow mobile widths', (
     tester,
   ) async {

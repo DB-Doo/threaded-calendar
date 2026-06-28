@@ -134,6 +134,17 @@ void main() {
     expect(tappedCardId, isNull);
   });
 
+  testWidgets('failed cards show a failed sync marker', (tester) async {
+    final snapshot = await _sampleSnapshot();
+    final failedQuote = snapshot.cards
+        .singleWhere((card) => card.id == 'quote')
+        .copyWith(syncStatus: const SyncStatus.failed('network'));
+
+    await _pumpSnapshot(tester, snapshot.copyWithCard(failedQuote));
+
+    expect(find.text('Failed'), findsOneWidget);
+  });
+
   testWidgets('drag reschedule passes start and end times', (tester) async {
     String? rescheduledCardId;
     DateTime? rescheduledStart;

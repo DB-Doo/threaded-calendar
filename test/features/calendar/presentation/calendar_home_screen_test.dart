@@ -29,6 +29,16 @@ void main() {
     expect(find.text('1 conflict needs review'), findsNothing);
   });
 
+  testWidgets('shows failed sync banner from loaded card statuses', (
+    tester,
+  ) async {
+    await _pumpHome(tester, repository: _FailedOnlyRepository());
+
+    expect(find.byType(SyncBanner), findsOneWidget);
+    expect(find.text('1 failed change'), findsOneWidget);
+    expect(find.text('All changes synced'), findsNothing);
+  });
+
   testWidgets('card tap edits a sample card title', (tester) async {
     await _pumpHome(tester);
 
@@ -217,6 +227,59 @@ final class _PendingOnlyRepository implements CalendarRepository {
           end: DateTime.utc(2026, 5, 22, 10),
           kind: TimelineCardKind.task,
           syncStatus: const SyncStatus.pending('update'),
+        ),
+      ],
+      dependencies: const [],
+    );
+  }
+
+  @override
+  Future<TimelineCard> createCard(TimelineCard card) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<TimelineCard> updateCard(TimelineCard card) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<TimelineCard> rescheduleCard({
+    required String cardId,
+    required DateTime start,
+    required DateTime end,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> deleteCard(String cardId) {
+    throw UnimplementedError();
+  }
+}
+
+final class _FailedOnlyRepository implements CalendarRepository {
+  @override
+  Future<CalendarSnapshot> loadWeek(DateTime visibleDate) async {
+    return CalendarSnapshot(
+      visibleDate: visibleDate,
+      threads: const [
+        CalendarThread(
+          id: 'personal',
+          name: 'Personal',
+          group: 'Personal',
+          color: Color(0xFF0F766E),
+        ),
+      ],
+      cards: [
+        TimelineCard(
+          id: 'failed-card',
+          threadId: 'personal',
+          title: 'Failed follow up',
+          start: DateTime.utc(2026, 5, 22, 9),
+          end: DateTime.utc(2026, 5, 22, 10),
+          kind: TimelineCardKind.task,
+          syncStatus: const SyncStatus.failed('network'),
         ),
       ],
       dependencies: const [],

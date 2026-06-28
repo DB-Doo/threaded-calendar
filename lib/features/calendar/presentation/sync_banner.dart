@@ -5,6 +5,7 @@ final class SyncBanner extends StatelessWidget {
     required this.pendingCount,
     required this.conflictCount,
     required this.errorMessage,
+    this.failedCount = 0,
     this.onDismissError,
     super.key,
   });
@@ -12,6 +13,7 @@ final class SyncBanner extends StatelessWidget {
   final int pendingCount;
   final int conflictCount;
   final String? errorMessage;
+  final int failedCount;
   final VoidCallback? onDismissError;
 
   @override
@@ -48,6 +50,10 @@ final class SyncBanner extends StatelessWidget {
     if (error != null) {
       return error;
     }
+    if (failedCount > 0) {
+      final noun = failedCount == 1 ? 'change' : 'changes';
+      return '$failedCount failed $noun';
+    }
     if (conflictCount > 0) {
       final noun = conflictCount == 1 ? 'conflict' : 'conflicts';
       final verb = conflictCount == 1 ? 'needs' : 'need';
@@ -62,7 +68,7 @@ final class SyncBanner extends StatelessWidget {
   }
 
   Color get _backgroundColor {
-    if (errorMessage != null || conflictCount > 0) {
+    if (errorMessage != null || failedCount > 0 || conflictCount > 0) {
       return const Color(0xFFFEE2E2);
     }
     if (pendingCount > 0) {

@@ -19,7 +19,9 @@ final class TimelineCardView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hasSyncMarker =
-        card.syncStatus.isPending || card.syncStatus.isConflict;
+        card.syncStatus.isPending ||
+        card.syncStatus.isFailed ||
+        card.syncStatus.isConflict;
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -93,6 +95,18 @@ final class TimelineCardView extends StatelessWidget {
                               fontSize: 10,
                               height: 1,
                               color: Color(0xFFB45309),
+                            ),
+                          ),
+                        ),
+                      if (card.syncStatus.isFailed)
+                        const Padding(
+                          padding: EdgeInsets.only(top: 4),
+                          child: Text(
+                            'Failed',
+                            style: TextStyle(
+                              fontSize: 10,
+                              height: 1,
+                              color: Color(0xFFB91C1C),
                             ),
                           ),
                         ),

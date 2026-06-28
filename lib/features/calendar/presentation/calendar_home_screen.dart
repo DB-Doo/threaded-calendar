@@ -64,6 +64,7 @@ final class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
     final pendingCount = cards
         .where((card) => card.syncStatus.isPending)
         .length;
+    final failedCount = cards.where((card) => card.syncStatus.isFailed).length;
     final conflictCount = cards
         .where((card) => card.syncStatus.isConflict)
         .length;
@@ -85,6 +86,7 @@ final class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
             pendingCount: pendingCount,
             conflictCount: conflictCount,
             errorMessage: _error?.toString(),
+            failedCount: failedCount,
             onDismissError: () => setState(() => _error = null),
           ),
           Expanded(
