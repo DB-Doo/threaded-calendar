@@ -85,6 +85,7 @@ final class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
             pendingCount: pendingCount,
             conflictCount: conflictCount,
             errorMessage: _error?.toString(),
+            onDismissError: () => setState(() => _error = null),
           ),
           Expanded(
             child: LayoutBuilder(

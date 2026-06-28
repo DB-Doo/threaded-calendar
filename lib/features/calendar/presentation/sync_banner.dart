@@ -5,12 +5,14 @@ final class SyncBanner extends StatelessWidget {
     required this.pendingCount,
     required this.conflictCount,
     required this.errorMessage,
+    this.onDismissError,
     super.key,
   });
 
   final int pendingCount;
   final int conflictCount;
   final String? errorMessage;
+  final VoidCallback? onDismissError;
 
   @override
   Widget build(BuildContext context) {
@@ -19,10 +21,23 @@ final class SyncBanner extends StatelessWidget {
         width: double.infinity,
         color: _backgroundColor,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: Semantics(
-          container: true,
-          liveRegion: true,
-          child: Text(_message),
+        child: Row(
+          children: [
+            Expanded(
+              child: Semantics(
+                container: true,
+                liveRegion: true,
+                child: Text(_message),
+              ),
+            ),
+            if (errorMessage != null && onDismissError != null) ...[
+              const SizedBox(width: 12),
+              TextButton(
+                onPressed: onDismissError,
+                child: const Text('Dismiss'),
+              ),
+            ],
+          ],
         ),
       ),
     );

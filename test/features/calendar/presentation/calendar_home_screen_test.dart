@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:threaded_calendar/features/calendar/data/calendar_repository.dart';
+import 'package:threaded_calendar/features/calendar/data/sample_calendar_repository.dart';
 import 'package:threaded_calendar/features/calendar/domain/calendar_models.dart';
 import 'package:threaded_calendar/features/calendar/presentation/calendar_home_screen.dart';
 import 'package:threaded_calendar/features/calendar/presentation/delete_card_dialog.dart';
@@ -42,6 +43,28 @@ void main() {
 
     expect(find.text('Updated supplier quote'), findsOneWidget);
     expect(find.text('Supplier quote'), findsNothing);
+  });
+
+  testWidgets('loaded mutation errors can be dismissed back to sync status', (
+    tester,
+  ) async {
+    await _pumpHome(tester, repository: _FailingUpdateRepository());
+
+    await tester.tap(find.text('Supplier quote'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'Broken update');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('update failed'), findsOneWidget);
+    expect(find.text('1 conflict needs review'), findsNothing);
+
+    await tester.tap(find.text('Dismiss'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('update failed'), findsNothing);
+    expect(find.text('1 conflict needs review'), findsOneWidget);
   });
 
   testWidgets('delete icon confirms and removes a sample card', (tester) async {
@@ -222,5 +245,40 @@ final class _PendingOnlyRepository implements CalendarRepository {
   @override
   Future<void> deleteCard(String cardId) {
     throw UnimplementedError();
+  }
+}
+
+final class _FailingUpdateRepository implements CalendarRepository {
+  _FailingUpdateRepository() : _delegate = SampleCalendarRepository();
+
+  final SampleCalendarRepository _delegate;
+
+  @override
+  Future<CalendarSnapshot> loadWeek(DateTime visibleDate) {
+    return _delegate.loadWeek(visibleDate);
+  }
+
+  @override
+  Future<TimelineCard> createCard(TimelineCard card) {
+    return _delegate.createCard(card);
+  }
+
+  @override
+  Future<TimelineCard> updateCard(TimelineCard card) {
+    throw StateError('update failed');
+  }
+
+  @override
+  Future<TimelineCard> rescheduleCard({
+    required String cardId,
+    required DateTime start,
+    required DateTime end,
+  }) {
+    return _delegate.rescheduleCard(cardId: cardId, start: start, end: end);
+  }
+
+  @override
+  Future<void> deleteCard(String cardId) {
+    return _delegate.deleteCard(cardId);
   }
 }
