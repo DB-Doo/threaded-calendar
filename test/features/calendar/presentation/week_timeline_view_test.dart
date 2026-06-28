@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:threaded_calendar/features/calendar/data/calendar_repository.dart';
 import 'package:threaded_calendar/features/calendar/data/sample_calendar_repository.dart';
 import 'package:threaded_calendar/features/calendar/domain/calendar_models.dart';
 import 'package:threaded_calendar/features/calendar/presentation/timeline/dependency_layer.dart';
@@ -83,28 +84,43 @@ void main() {
     );
   });
 
-  testWidgets('card callbacks support edit, delete, and drag reschedule', (
+  testWidgets('no-callback mode does not expose enabled mutation affordances', (
     tester,
   ) async {
-    String? tappedCardId;
-    String? deletedCardId;
-    String? rescheduledCardId;
-    DateTime? rescheduledStart;
+    await _pumpWeek(tester);
 
-    await _pumpWeek(
-      tester,
-      onCardTap: (card) => tappedCardId = card.id,
-      onDeleteCard: (card) => deletedCardId = card.id,
-      onReschedule: (cardId, start) {
-        rescheduledCardId = cardId;
-        rescheduledStart = start;
-      },
+    final quoteGestures = tester.widgetList<GestureDetector>(
+      find.ancestor(
+        of: _timelineCard('quote'),
+        matching: find.byType(GestureDetector),
+      ),
     );
+    expect(find.byTooltip('Delete'), findsNothing);
+    expect(quoteGestures.where((gesture) => gesture.onTap != null), isEmpty);
+    expect(find.byType(DragTarget<String>), findsNothing);
+    expect(_draggableCards, findsNothing);
+  });
+
+  testWidgets('card tap callback supports edit entry', (tester) async {
+    String? tappedCardId;
+
+    await _pumpWeek(tester, onCardTap: (card) => tappedCardId = card.id);
 
     await tester.tap(find.text('Supplier quote'));
     await tester.pumpAndSettle();
 
     expect(tappedCardId, 'quote');
+  });
+
+  testWidgets('delete action does not also trigger card tap', (tester) async {
+    String? tappedCardId;
+    String? deletedCardId;
+
+    await _pumpWeek(
+      tester,
+      onCardTap: (card) => tappedCardId = card.id,
+      onDeleteCard: (card) => deletedCardId = card.id,
+    );
 
     await tester.tap(
       find.descendant(
@@ -115,12 +131,85 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(deletedCardId, 'quote');
+    expect(tappedCardId, isNull);
+  });
+
+  testWidgets('drag reschedule passes start and end times', (tester) async {
+    String? rescheduledCardId;
+    DateTime? rescheduledStart;
+    DateTime? rescheduledEnd;
+
+    await _pumpWeek(
+      tester,
+      onReschedule: (cardId, start, end) {
+        rescheduledCardId = cardId;
+        rescheduledStart = start;
+        rescheduledEnd = end;
+      },
+    );
 
     await tester.drag(_timelineCard('quote'), Offset(_dayWidth(tester) * 2, 0));
     await tester.pumpAndSettle();
 
     expect(rescheduledCardId, 'quote');
     expect(rescheduledStart, DateTime.utc(2026, 5, 21, 10));
+    expect(rescheduledEnd, DateTime.utc(2026, 5, 21, 11));
+  });
+
+  testWidgets('drag reschedule preserves non-one-hour duration', (
+    tester,
+  ) async {
+    String? rescheduledCardId;
+    DateTime? rescheduledStart;
+    DateTime? rescheduledEnd;
+    final snapshot = await _sampleSnapshot();
+    final longQuote = snapshot.cards
+        .singleWhere((card) => card.id == 'quote')
+        .copyWith(end: DateTime.utc(2026, 5, 19, 11, 30));
+
+    await _pumpSnapshot(
+      tester,
+      snapshot.copyWithCard(longQuote),
+      onReschedule: (cardId, start, end) {
+        rescheduledCardId = cardId;
+        rescheduledStart = start;
+        rescheduledEnd = end;
+      },
+    );
+
+    await tester.drag(_timelineCard('quote'), Offset(_dayWidth(tester) * 2, 0));
+    await tester.pumpAndSettle();
+
+    expect(rescheduledCardId, 'quote');
+    expect(rescheduledStart, DateTime.utc(2026, 5, 21, 10));
+    expect(rescheduledEnd, DateTime.utc(2026, 5, 21, 11, 30));
+  });
+
+  testWidgets('drag reschedule accepts drops over occupied cards', (
+    tester,
+  ) async {
+    String? rescheduledCardId;
+    DateTime? rescheduledStart;
+    DateTime? rescheduledEnd;
+
+    await _pumpWeek(
+      tester,
+      onReschedule: (cardId, start, end) {
+        rescheduledCardId = cardId;
+        rescheduledStart = start;
+        rescheduledEnd = end;
+      },
+    );
+
+    final quoteCenter = tester.getCenter(_timelineCard('quote'));
+    final contractCenter = tester.getCenter(_timelineCard('contract'));
+
+    await tester.dragFrom(quoteCenter, contractCenter - quoteCenter);
+    await tester.pumpAndSettle();
+
+    expect(rescheduledCardId, 'quote');
+    expect(rescheduledStart, DateTime.utc(2026, 5, 22, 10));
+    expect(rescheduledEnd, DateTime.utc(2026, 5, 22, 11));
   });
 }
 
@@ -133,6 +222,10 @@ Finder _timelineCard(String id) {
     (widget) => widget is TimelineCardView && widget.card.id == id,
   );
 }
+
+final Finder _draggableCards = find.byWidgetPredicate(
+  (widget) => widget is Draggable<String>,
+);
 
 double _dayWidth(WidgetTester tester) {
   final timelineWidth =
@@ -151,14 +244,36 @@ Future<void> _pumpWeek(
   DateTime? visibleDate,
   ValueChanged<TimelineCard>? onCardTap,
   ValueChanged<TimelineCard>? onDeleteCard,
-  void Function(String cardId, DateTime start)? onReschedule,
+  void Function(String cardId, DateTime start, DateTime end)? onReschedule,
+}) async {
+  await _pumpSnapshot(
+    tester,
+    await SampleCalendarRepository().loadWeek(
+      visibleDate ?? DateTime.utc(2026, 5, 22),
+    ),
+    surfaceSize: surfaceSize,
+    onCardTap: onCardTap,
+    onDeleteCard: onDeleteCard,
+    onReschedule: onReschedule,
+  );
+}
+
+Future<CalendarSnapshot> _sampleSnapshot({DateTime? visibleDate}) {
+  return SampleCalendarRepository().loadWeek(
+    visibleDate ?? DateTime.utc(2026, 5, 22),
+  );
+}
+
+Future<void> _pumpSnapshot(
+  WidgetTester tester,
+  CalendarSnapshot snapshot, {
+  Size surfaceSize = const Size(1200, 800),
+  ValueChanged<TimelineCard>? onCardTap,
+  ValueChanged<TimelineCard>? onDeleteCard,
+  void Function(String cardId, DateTime start, DateTime end)? onReschedule,
 }) async {
   await tester.binding.setSurfaceSize(surfaceSize);
   addTearDown(() => tester.binding.setSurfaceSize(null));
-
-  final snapshot = await SampleCalendarRepository().loadWeek(
-    visibleDate ?? DateTime.utc(2026, 5, 22),
-  );
 
   await tester.pumpWidget(
     MaterialApp(
@@ -176,4 +291,18 @@ Future<void> _pumpWeek(
       ),
     ),
   );
+}
+
+extension on CalendarSnapshot {
+  CalendarSnapshot copyWithCard(TimelineCard replacement) {
+    return CalendarSnapshot(
+      visibleDate: visibleDate,
+      threads: threads,
+      cards: [
+        for (final card in cards)
+          if (card.id == replacement.id) replacement else card,
+      ],
+      dependencies: dependencies,
+    );
+  }
 }

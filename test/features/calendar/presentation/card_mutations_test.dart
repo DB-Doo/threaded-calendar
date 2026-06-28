@@ -46,4 +46,45 @@ void main() {
 
     expect(confirmed, isTrue);
   });
+
+  testWidgets('delete dialog cancel dismisses without confirming', (
+    tester,
+  ) async {
+    var confirmed = false;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) {
+            return Scaffold(
+              body: TextButton(
+                onPressed: () {
+                  showDialog<void>(
+                    context: context,
+                    builder: (context) => DeleteCardDialog(
+                      title: 'Contract sent',
+                      isGoogleBacked: false,
+                      onConfirm: () => confirmed = true,
+                    ),
+                  );
+                },
+                child: const Text('Open'),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(DeleteCardDialog), findsOneWidget);
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    expect(confirmed, isFalse);
+    expect(find.byType(DeleteCardDialog), findsNothing);
+  });
 }

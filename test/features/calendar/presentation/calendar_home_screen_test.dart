@@ -1,0 +1,107 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:threaded_calendar/features/calendar/presentation/calendar_home_screen.dart';
+import 'package:threaded_calendar/features/calendar/presentation/delete_card_dialog.dart';
+import 'package:threaded_calendar/features/calendar/presentation/edit_card_sheet.dart';
+import 'package:threaded_calendar/features/calendar/presentation/timeline/timeline_card_view.dart';
+import 'package:threaded_calendar/features/calendar/presentation/timeline/week_timeline_view.dart';
+
+void main() {
+  testWidgets('card tap edits a sample card title', (tester) async {
+    await _pumpHome(tester);
+
+    await tester.tap(find.text('Supplier quote'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(EditCardSheet), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'Updated supplier quote');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Updated supplier quote'), findsOneWidget);
+    expect(find.text('Supplier quote'), findsNothing);
+  });
+
+  testWidgets('delete icon confirms and removes a sample card', (tester) async {
+    await _pumpHome(tester);
+
+    await tester.tap(
+      find.descendant(
+        of: _timelineCard('quote'),
+        matching: find.byTooltip('Delete'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(DeleteCardDialog), findsOneWidget);
+    expect(find.text('Delete real Google Calendar event?'), findsOneWidget);
+
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Supplier quote'), findsNothing);
+  });
+
+  testWidgets('create affordance adds a personal sample card', (tester) async {
+    await _pumpHome(tester);
+
+    await tester.tap(find.byTooltip('Create sample card'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(EditCardSheet), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'Water plants');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Water plants'), findsOneWidget);
+    final createdCard = tester.widget<TimelineCardView>(
+      find.ancestor(
+        of: find.text('Water plants'),
+        matching: find.byType(TimelineCardView),
+      ),
+    );
+    expect(createdCard.card.threadId, 'reminders');
+  });
+
+  testWidgets('drag reschedule moves a sample card locally', (tester) async {
+    await _pumpHome(tester);
+
+    await tester.drag(_timelineCard('quote'), Offset(_dayWidth(tester) * 2, 0));
+    await tester.pumpAndSettle();
+
+    final quote = _timelineCard('quote');
+    final thursdayColumnLeft = _dayColumnLeft(tester, 'THU 21');
+
+    expect(
+      tester.getTopLeft(quote).dx - thursdayColumnLeft,
+      moreOrLessEquals(WeekTimelineView.cardHorizontalInset, epsilon: 0.01),
+    );
+  });
+}
+
+Finder _timelineCard(String id) {
+  return find.byWidgetPredicate(
+    (widget) => widget is TimelineCardView && widget.card.id == id,
+  );
+}
+
+double _dayWidth(WidgetTester tester) {
+  final timelineWidth =
+      tester.getSize(find.byType(WeekTimelineView)).width -
+      WeekTimelineView.sidebarWidth;
+  return timelineWidth / 7;
+}
+
+double _dayColumnLeft(WidgetTester tester, String dayLabel) {
+  return tester.getCenter(find.text(dayLabel)).dx - _dayWidth(tester) / 2;
+}
+
+Future<void> _pumpHome(WidgetTester tester) async {
+  await tester.binding.setSurfaceSize(const Size(1200, 800));
+  addTearDown(() => tester.binding.setSurfaceSize(null));
+
+  await tester.pumpWidget(const MaterialApp(home: CalendarHomeScreen()));
+  await tester.pumpAndSettle();
+}
