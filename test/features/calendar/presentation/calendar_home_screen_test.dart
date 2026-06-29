@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:threaded_calendar/app/app_config.dart';
+import 'package:threaded_calendar/features/auth/google_auth_controller.dart';
+import 'package:threaded_calendar/features/auth/google_auth_gateway.dart';
 import 'package:threaded_calendar/features/calendar/data/calendar_repository.dart';
 import 'package:threaded_calendar/features/calendar/data/sample_calendar_repository.dart';
 import 'package:threaded_calendar/features/calendar/domain/calendar_models.dart';
@@ -13,6 +16,59 @@ import 'package:threaded_calendar/features/calendar/presentation/timeline/timeli
 import 'package:threaded_calendar/features/calendar/presentation/timeline/week_timeline_view.dart';
 
 void main() {
+  testWidgets('signed-out Supabase mode shows Connect Google', (tester) async {
+    final gateway = _FakeGoogleAuthGateway();
+
+    await _pumpHome(
+      tester,
+      repository: SampleCalendarRepository(),
+      config: _supabaseConfig,
+      googleAuthController: GoogleAuthController(gateway),
+    );
+
+    expect(find.text('Connect Google'), findsOneWidget);
+    expect(find.text('Sample mode'), findsNothing);
+
+    await tester.tap(find.text('Connect Google'));
+    await tester.pumpAndSettle();
+
+    expect(gateway.redirectTos, [Uri.base.removeFragment().toString()]);
+    expect(gateway.launchedUrls, [Uri.parse('https://auth.example/google')]);
+  });
+
+  testWidgets('connected mode shows refresh action', (tester) async {
+    final repository = _RefreshTrackingRepository();
+
+    await _pumpHome(
+      tester,
+      repository: repository,
+      config: _supabaseConfig,
+      googleAuthController: GoogleAuthController(
+        _FakeGoogleAuthGateway.connected(),
+      ),
+    );
+
+    expect(find.byTooltip('Refresh Google'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Refresh Google'));
+    await tester.pumpAndSettle();
+
+    expect(repository.refreshGoogleCalls, 1);
+  });
+
+  testWidgets('task card can be marked complete', (tester) async {
+    final repository = _CompletingRepository();
+
+    await _pumpHome(tester, repository: repository);
+
+    await tester.tap(find.byTooltip('Complete task'));
+    await tester.pumpAndSettle();
+
+    expect(repository.completedCardIds, ['task-1']);
+    expect(repository.completedValues, [true]);
+    expect(find.byTooltip('Reopen task'), findsOneWidget);
+  });
+
   testWidgets('shows sync banner from loaded card statuses', (tester) async {
     await _pumpHome(tester);
 
@@ -271,12 +327,20 @@ Future<void> _pumpHome(
   WidgetTester tester, {
   Size surfaceSize = const Size(1200, 800),
   CalendarRepository? repository,
+  AppConfig? config,
+  GoogleAuthController? googleAuthController,
 }) async {
   await tester.binding.setSurfaceSize(surfaceSize);
   addTearDown(() => tester.binding.setSurfaceSize(null));
 
   await tester.pumpWidget(
-    MaterialApp(home: CalendarHomeScreen(repository: repository)),
+    MaterialApp(
+      home: CalendarHomeScreen(
+        repository: repository,
+        config: config,
+        googleAuthController: googleAuthController,
+      ),
+    ),
   );
   await tester.pumpAndSettle();
 }
@@ -301,6 +365,55 @@ Future<void> _openArchive(WidgetTester tester) async {
     ),
   );
   await tester.pumpAndSettle();
+}
+
+const _supabaseConfig = AppConfig(
+  supabaseUrl: 'https://project.supabase.co',
+  supabaseAnonKey: 'anon-key',
+);
+
+final class _FakeGoogleAuthGateway implements GoogleAuthGateway {
+  _FakeGoogleAuthGateway() : callbackSession = null;
+
+  _FakeGoogleAuthGateway.connected()
+    : callbackSession = const GoogleAuthSession(
+        supabaseAccessToken: 'supabase-jwt',
+        providerToken: 'provider-token',
+        providerRefreshToken: 'provider-refresh-token',
+        expiresIn: 3600,
+      );
+
+  final GoogleAuthSession? callbackSession;
+  final redirectTos = <String>[];
+  final launchedUrls = <Uri>[];
+
+  @override
+  Future<GoogleAuthBootstrapResult> bootstrapGoogleTokens({
+    required String supabaseAccessToken,
+    required Map<String, Object?> body,
+  }) async {
+    return const GoogleAuthBootstrapResult.ok();
+  }
+
+  @override
+  Future<Uri> googleOAuthUrl({
+    required String redirectTo,
+    required String scopes,
+    required Map<String, String> queryParams,
+  }) async {
+    redirectTos.add(redirectTo);
+    return Uri.parse('https://auth.example/google');
+  }
+
+  @override
+  Future<void> launch(Uri url) async {
+    launchedUrls.add(url);
+  }
+
+  @override
+  Future<GoogleAuthSession?> sessionFromCallback(Uri uri) async {
+    return callbackSession;
+  }
 }
 
 mixin _UnsupportedArchiveOperations implements CalendarRepository {
@@ -348,6 +461,124 @@ mixin _UnsupportedArchiveOperations implements CalendarRepository {
   Future<void> deleteThreadForever(String threadId) {
     throw UnimplementedError();
   }
+}
+
+final class _RefreshTrackingRepository
+    with _UnsupportedArchiveOperations
+    implements CalendarRepository {
+  var refreshGoogleCalls = 0;
+
+  @override
+  Future<CalendarSnapshot> loadWeek(DateTime visibleDate) async {
+    return _singleTaskSnapshot(visibleDate);
+  }
+
+  @override
+  Future<void> refreshGoogle() async {
+    refreshGoogleCalls += 1;
+  }
+
+  @override
+  Future<TimelineCard> createCard(TimelineCard card) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<TimelineCard> updateCard(TimelineCard card) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<TimelineCard> rescheduleCard({
+    required String cardId,
+    required DateTime start,
+    required DateTime end,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> deleteCard(String cardId) {
+    throw UnimplementedError();
+  }
+}
+
+final class _CompletingRepository
+    with _UnsupportedArchiveOperations
+    implements CalendarRepository {
+  final completedCardIds = <String>[];
+  final completedValues = <bool>[];
+  var _isCompleted = false;
+
+  @override
+  Future<CalendarSnapshot> loadWeek(DateTime visibleDate) async {
+    return _singleTaskSnapshot(visibleDate, isCompleted: _isCompleted);
+  }
+
+  @override
+  Future<void> completeCard(String cardId, {required bool isCompleted}) async {
+    completedCardIds.add(cardId);
+    completedValues.add(isCompleted);
+    _isCompleted = isCompleted;
+  }
+
+  @override
+  Future<TimelineCard> createCard(TimelineCard card) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<TimelineCard> updateCard(TimelineCard card) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<TimelineCard> rescheduleCard({
+    required String cardId,
+    required DateTime start,
+    required DateTime end,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> deleteCard(String cardId) {
+    throw UnimplementedError();
+  }
+}
+
+CalendarSnapshot _singleTaskSnapshot(
+  DateTime visibleDate, {
+  bool isCompleted = false,
+}) {
+  return CalendarSnapshot(
+    visibleDate: visibleDate,
+    threads: const [
+      CalendarThread(
+        id: 'personal',
+        name: 'Personal',
+        group: 'Personal',
+        color: Color(0xFF0F766E),
+      ),
+    ],
+    cards: [
+      TimelineCard(
+        id: 'task-1',
+        threadId: 'personal',
+        title: 'Send task update',
+        start: DateTime.utc(2026, 5, 22, 9),
+        end: DateTime.utc(2026, 5, 22, 10),
+        kind: TimelineCardKind.task,
+        syncStatus: const SyncStatus.synced(),
+        googleTaskListId: '@default',
+        googleTaskId: 'task-1',
+        googleTaskStatus: isCompleted
+            ? GoogleTaskStatus.completed
+            : GoogleTaskStatus.needsAction,
+      ),
+    ],
+    dependencies: const [],
+  );
 }
 
 final class _PendingOnlyRepository

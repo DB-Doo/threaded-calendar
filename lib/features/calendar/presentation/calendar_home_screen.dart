@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../app/app_config.dart';
+import '../../auth/google_auth_controller.dart';
+import '../../auth/google_auth_gateway.dart';
 import '../application/calendar_controller.dart';
 import '../data/calendar_repository.dart';
 import '../data/sample_calendar_repository.dart';
+import '../data/supabase_calendar_repository.dart';
 import '../domain/calendar_models.dart';
 import 'archive_card_dialog.dart';
 import 'archive_view.dart';
@@ -13,9 +17,16 @@ import 'sync_banner.dart';
 import 'timeline/week_timeline_view.dart';
 
 final class CalendarHomeScreen extends StatefulWidget {
-  const CalendarHomeScreen({this.repository, super.key});
+  const CalendarHomeScreen({
+    this.repository,
+    this.config,
+    this.googleAuthController,
+    super.key,
+  });
 
   final CalendarRepository? repository;
+  final AppConfig? config;
+  final GoogleAuthController? googleAuthController;
 
   @override
   State<CalendarHomeScreen> createState() => _CalendarHomeScreenState();
@@ -24,17 +35,46 @@ final class CalendarHomeScreen extends StatefulWidget {
 final class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
   static final DateTime _visibleDate = DateTime.utc(2026, 5, 22);
   static const Uuid _uuid = Uuid();
+  static const AppConfig _sampleConfig = AppConfig(
+    supabaseUrl: '',
+    supabaseAnonKey: '',
+  );
 
+  late final AppConfig _config;
   late final CalendarController _controller;
+  late final GoogleAuthController? _googleAuthController;
+  GoogleConnectionState _googleState = GoogleConnectionState.sampleMode;
   CalendarState? _state;
   Object? _error;
 
   @override
   void initState() {
     super.initState();
+    _config = widget.config ?? _sampleConfig;
+    final needsSupabaseClient =
+        _config.isSupabaseConfigured &&
+        (widget.repository == null || widget.googleAuthController == null);
+    final supabaseClient = needsSupabaseClient
+        ? SupabaseGoogleAuthGateway.createClient(
+            supabaseUrl: _config.supabaseUrl,
+            supabaseAnonKey: _config.supabaseAnonKey,
+          )
+        : null;
     _controller = CalendarController(
-      widget.repository ?? SampleCalendarRepository(),
+      widget.repository ??
+          (supabaseClient == null
+              ? SampleCalendarRepository()
+              : SupabaseCalendarRepository(supabaseClient)),
     );
+    _googleAuthController =
+        widget.googleAuthController ??
+        (supabaseClient == null
+            ? null
+            : GoogleAuthController(SupabaseGoogleAuthGateway(supabaseClient)));
+    _googleState = _config.isSupabaseConfigured
+        ? GoogleConnectionState.signedOut
+        : GoogleConnectionState.sampleMode;
+    _handleGoogleCallback();
     _load();
   }
 
@@ -44,7 +84,7 @@ final class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
     if (state == null) {
       if (_error case final error?) {
         return Scaffold(
-          appBar: AppBar(title: const Text('May 2026')),
+          appBar: AppBar(title: const Text('May 2026'), actions: _authActions),
           body: Column(
             children: [
               MaterialBanner(
@@ -76,6 +116,7 @@ final class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
       appBar: AppBar(
         title: const Text('May 2026'),
         actions: [
+          ..._authActions,
           IconButton(
             tooltip: 'Archive',
             icon: const Icon(Icons.archive_outlined),
@@ -106,6 +147,7 @@ final class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
                     selectedDate: state.visibleDate,
                     onCardTap: _showEditSheet,
                     onArchiveCard: _showArchiveCardDialog,
+                    onCompleteTask: _completeCard,
                   );
                 }
 
@@ -115,6 +157,7 @@ final class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
                   onArchiveCard: _showArchiveCardDialog,
                   onArchiveThread: _showArchiveThreadDialog,
                   onReschedule: _rescheduleCard,
+                  onCompleteTask: _completeCard,
                 );
               },
             ),
@@ -122,6 +165,71 @@ final class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
         ],
       ),
     );
+  }
+
+  List<Widget> get _authActions {
+    if (!_config.isSupabaseConfigured) {
+      return const [];
+    }
+
+    return switch (_googleState) {
+      GoogleConnectionState.sampleMode => const [],
+      GoogleConnectionState.signedOut => [
+        TextButton.icon(
+          onPressed: _connectGoogle,
+          icon: const Icon(Icons.login),
+          label: const Text('Connect Google'),
+        ),
+      ],
+      GoogleConnectionState.connecting => [
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 16),
+          child: Center(
+            child: SizedBox.square(
+              dimension: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+          ),
+        ),
+      ],
+      GoogleConnectionState.connected => [
+        IconButton(
+          tooltip: 'Refresh Google',
+          icon: const Icon(Icons.sync),
+          onPressed: _refreshGoogle,
+        ),
+      ],
+      GoogleConnectionState.reconnectNeeded => [
+        TextButton.icon(
+          onPressed: _connectGoogle,
+          icon: const Icon(Icons.sync_problem_outlined),
+          label: const Text('Reconnect Google'),
+        ),
+      ],
+      GoogleConnectionState.failed => [
+        TextButton.icon(
+          onPressed: _connectGoogle,
+          icon: const Icon(Icons.login),
+          label: const Text('Connect Google'),
+        ),
+      ],
+    };
+  }
+
+  Future<void> _handleGoogleCallback() async {
+    if (!_config.isSupabaseConfigured) {
+      return;
+    }
+    final googleAuthController = _googleAuthController;
+    if (googleAuthController == null) {
+      return;
+    }
+
+    final state = await googleAuthController.handleCallback(Uri.base);
+    if (!mounted) {
+      return;
+    }
+    setState(() => _googleState = state);
   }
 
   Future<void> _load() async {
@@ -263,6 +371,39 @@ final class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
     );
   }
 
+  Future<void> _connectGoogle() async {
+    final googleAuthController = _googleAuthController;
+    if (googleAuthController == null) {
+      return;
+    }
+
+    setState(() {
+      _googleState = GoogleConnectionState.connecting;
+      _error = null;
+    });
+    try {
+      await googleAuthController.connect(
+        redirectTo: Uri.base.removeFragment().toString(),
+      );
+      if (!mounted) {
+        return;
+      }
+      setState(() => _googleState = GoogleConnectionState.signedOut);
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _googleState = GoogleConnectionState.failed;
+        _error = error;
+      });
+    }
+  }
+
+  Future<void> _refreshGoogle() async {
+    await _runMutation(() => _controller.refreshGoogle());
+  }
+
   Future<void> _updateCardTitle(TimelineCard card, String title) async {
     if (title.isEmpty) {
       return;
@@ -319,6 +460,13 @@ final class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
 
   Future<void> _deleteThreadForever(CalendarThread thread) async {
     await _runMutation(() => _controller.deleteThreadForever(thread.id));
+  }
+
+  Future<void> _completeCard(TimelineCard card) async {
+    await _runMutation(
+      () =>
+          _controller.completeCard(card.id, isCompleted: !card.isCompletedTask),
+    );
   }
 
   Future<void> _rescheduleCard(

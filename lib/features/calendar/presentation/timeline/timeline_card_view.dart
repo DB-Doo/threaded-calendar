@@ -8,6 +8,7 @@ final class TimelineCardView extends StatelessWidget {
     required this.thread,
     this.onTap,
     this.onArchive,
+    this.onCompleteTask,
     super.key,
   });
 
@@ -15,6 +16,7 @@ final class TimelineCardView extends StatelessWidget {
   final CalendarThread thread;
   final VoidCallback? onTap;
   final VoidCallback? onArchive;
+  final VoidCallback? onCompleteTask;
 
   @override
   Widget build(BuildContext context) {
@@ -62,6 +64,32 @@ final class TimelineCardView extends StatelessWidget {
                               style: const TextStyle(fontSize: 12, height: 1.1),
                             ),
                           ),
+                          if (card.kind == TimelineCardKind.task)
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: IconButton(
+                                tooltip: card.isCompletedTask
+                                    ? 'Reopen task'
+                                    : 'Complete task',
+                                icon: Icon(
+                                  card.isCompletedTask
+                                      ? Icons.check_circle
+                                      : Icons.radio_button_unchecked,
+                                  size: 16,
+                                ),
+                                onPressed: onCompleteTask,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints.tightFor(
+                                  width: 24,
+                                  height: 24,
+                                ),
+                                visualDensity: VisualDensity.compact,
+                                style: IconButton.styleFrom(
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                ),
+                              ),
+                            ),
                           if (onArchive != null)
                             Align(
                               alignment: Alignment.centerRight,

@@ -2,16 +2,19 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../features/calendar/presentation/calendar_home_screen.dart';
+import 'app_config.dart';
 import 'app_theme.dart';
 
 final class ThreadedCalendarApp extends StatelessWidget {
-  ThreadedCalendarApp({super.key});
+  ThreadedCalendarApp({required this.config, super.key});
+
+  final AppConfig config;
 
   late final GoRouter _router = GoRouter(
     routes: [
       GoRoute(
         path: '/',
-        builder: (context, state) => const CalendarHomeScreen(),
+        builder: (context, state) => CalendarHomeScreen(config: config),
       ),
     ],
   );

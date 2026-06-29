@@ -10,6 +10,7 @@ final class FocusedDayView extends StatelessWidget {
     required this.selectedDate,
     this.onCardTap,
     this.onArchiveCard,
+    this.onCompleteTask,
     super.key,
   });
 
@@ -17,6 +18,7 @@ final class FocusedDayView extends StatelessWidget {
   final DateTime selectedDate;
   final ValueChanged<TimelineCard>? onCardTap;
   final ValueChanged<TimelineCard>? onArchiveCard;
+  final ValueChanged<TimelineCard>? onCompleteTask;
 
   @override
   Widget build(BuildContext context) {
@@ -37,6 +39,7 @@ final class FocusedDayView extends StatelessWidget {
                       cards: group.cards,
                       onCardTap: onCardTap,
                       onArchiveCard: onArchiveCard,
+                      onCompleteTask: onCompleteTask,
                     );
                   },
                   separatorBuilder: (context, index) =>
@@ -147,12 +150,14 @@ final class _ThreadGroup extends StatelessWidget {
     required this.cards,
     required this.onCardTap,
     required this.onArchiveCard,
+    required this.onCompleteTask,
   });
 
   final CalendarThread thread;
   final List<TimelineCard> cards;
   final ValueChanged<TimelineCard>? onCardTap;
   final ValueChanged<TimelineCard>? onArchiveCard;
+  final ValueChanged<TimelineCard>? onCompleteTask;
 
   @override
   Widget build(BuildContext context) {
@@ -171,6 +176,9 @@ final class _ThreadGroup extends StatelessWidget {
             onArchive: onArchiveCard == null
                 ? null
                 : () => onArchiveCard?.call(card),
+            onCompleteTask: onCompleteTask == null
+                ? null
+                : () => onCompleteTask?.call(card),
           ),
           if (card != cards.last) const SizedBox(height: 10),
         ],
@@ -244,12 +252,14 @@ final class _MobileTimelineCard extends StatelessWidget {
     required this.thread,
     required this.onTap,
     required this.onArchive,
+    required this.onCompleteTask,
   });
 
   final TimelineCard card;
   final CalendarThread thread;
   final VoidCallback? onTap;
   final VoidCallback? onArchive;
+  final VoidCallback? onCompleteTask;
 
   @override
   Widget build(BuildContext context) {
@@ -299,6 +309,24 @@ final class _MobileTimelineCard extends StatelessWidget {
                   ),
                 ),
               ),
+              if (card.kind == TimelineCardKind.task)
+                Align(
+                  alignment: Alignment.topCenter,
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: IconButton(
+                      tooltip: card.isCompletedTask
+                          ? 'Reopen task'
+                          : 'Complete task',
+                      icon: Icon(
+                        card.isCompletedTask
+                            ? Icons.check_circle
+                            : Icons.radio_button_unchecked,
+                      ),
+                      onPressed: onCompleteTask,
+                    ),
+                  ),
+                ),
               if (onArchive != null)
                 Align(
                   alignment: Alignment.topCenter,

@@ -19,6 +19,7 @@ final class WeekTimelineView extends StatelessWidget {
     this.onArchiveCard,
     this.onArchiveThread,
     this.onReschedule,
+    this.onCompleteTask,
     super.key,
   });
 
@@ -27,6 +28,7 @@ final class WeekTimelineView extends StatelessWidget {
   final TimelineCardAction? onArchiveCard;
   final TimelineThreadAction? onArchiveThread;
   final TimelineCardReschedule? onReschedule;
+  final TimelineCardAction? onCompleteTask;
 
   static const double sidebarWidth = 180;
   static const double headerHeight = 56;
@@ -103,6 +105,9 @@ final class WeekTimelineView extends StatelessWidget {
                                     ? null
                                     : () => onArchiveCard?.call(card),
                                 onReschedule: onReschedule,
+                                onCompleteTask: onCompleteTask == null
+                                    ? null
+                                    : () => onCompleteTask?.call(card),
                               ),
                             ),
                       ],
@@ -175,6 +180,7 @@ final class _TimelineCard extends StatelessWidget {
     required this.onTap,
     required this.onArchive,
     required this.onReschedule,
+    required this.onCompleteTask,
   });
 
   final TimelineCard card;
@@ -185,6 +191,7 @@ final class _TimelineCard extends StatelessWidget {
   final VoidCallback? onTap;
   final VoidCallback? onArchive;
   final TimelineCardReschedule? onReschedule;
+  final VoidCallback? onCompleteTask;
 
   @override
   Widget build(BuildContext context) {
@@ -193,6 +200,7 @@ final class _TimelineCard extends StatelessWidget {
       thread: thread,
       onTap: onTap,
       onArchive: onArchive,
+      onCompleteTask: onCompleteTask,
     );
     final reschedule = onReschedule;
     if (reschedule == null) {
