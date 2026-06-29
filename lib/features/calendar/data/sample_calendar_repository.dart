@@ -82,6 +82,26 @@ final class SampleCalendarRepository implements CalendarRepository {
   }
 
   @override
+  Future<void> refreshGoogle() async {}
+
+  @override
+  Future<void> completeCard(String cardId, {required bool isCompleted}) async {
+    final index = _cardIndex(cardId);
+    final card = _cards[index];
+    if (card.kind != TimelineCardKind.task) {
+      return;
+    }
+    final updated = isCompleted
+        ? card
+              .completedTask(_clock().toUtc())
+              .copyWith(syncStatus: const SyncStatus.pending('complete'))
+        : card.reopenedTask().copyWith(
+            syncStatus: const SyncStatus.pending('reopen'),
+          );
+    _cards[index] = updated;
+  }
+
+  @override
   Future<void> archiveCard(String cardId) async {
     final index = _cardIndex(cardId);
     final archivedAt = _clock().toUtc();

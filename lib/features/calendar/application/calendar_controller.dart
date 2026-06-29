@@ -61,6 +61,16 @@ final class CalendarController {
     await _runMutation(() => _repository.deleteCard(cardId));
   }
 
+  Future<void> refreshGoogle() async {
+    await _runMutation(_repository.refreshGoogle);
+  }
+
+  Future<void> completeCard(String cardId, {required bool isCompleted}) async {
+    await _runMutation(
+      () => _repository.completeCard(cardId, isCompleted: isCompleted),
+    );
+  }
+
   Future<void> archiveCard(String cardId) async {
     await _runMutation(() => _repository.archiveCard(cardId));
   }

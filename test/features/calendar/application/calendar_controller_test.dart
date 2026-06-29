@@ -32,6 +32,34 @@ void main() {
     expect(moved.end, DateTime.utc(2026, 5, 21, 13));
   });
 
+  test('controller refreshGoogle reloads current visible week', () async {
+    final repository = _RecordingRepository();
+    final controller = CalendarController(repository);
+    await controller.load(DateTime.utc(2026, 5, 22));
+
+    await controller.refreshGoogle();
+
+    expect(repository.refreshGoogleCalls, 1);
+    expect(repository.loadedDates, [
+      DateTime.utc(2026, 5, 22),
+      DateTime.utc(2026, 5, 22),
+    ]);
+  });
+
+  test('controller completeCard reloads current visible week', () async {
+    final repository = _RecordingRepository();
+    final controller = CalendarController(repository);
+    await controller.load(DateTime.utc(2026, 5, 22));
+
+    await controller.completeCard('quote', isCompleted: true);
+
+    expect(repository.completedCards, {'quote': true});
+    expect(repository.loadedDates, [
+      DateTime.utc(2026, 5, 22),
+      DateTime.utc(2026, 5, 22),
+    ]);
+  });
+
   test(
     'reschedule before load throws without moving the repository card',
     () async {
@@ -261,6 +289,31 @@ void main() {
       }
     },
   );
+
+  test(
+    'refresh and complete errors preserve snapshot and set errorMessage',
+    () async {
+      final operations = <Future<void> Function(CalendarController)>[
+        (controller) => controller.refreshGoogle(),
+        (controller) => controller.completeCard('quote', isCompleted: true),
+      ];
+
+      for (final operation in operations) {
+        final repository = _FailingWriteRepository();
+        final controller = CalendarController(repository);
+        final loaded = await controller.load(DateTime.utc(2026, 5, 22));
+
+        await operation(controller);
+
+        expect(controller.current.visibleDate, DateTime.utc(2026, 5, 22));
+        expect(controller.current.snapshot, same(loaded.snapshot));
+        expect(
+          controller.current.errorMessage,
+          'Bad state: calendar write failed',
+        );
+      }
+    },
+  );
 }
 
 TimelineCard _followUpCard() {
@@ -273,6 +326,93 @@ TimelineCard _followUpCard() {
     kind: TimelineCardKind.task,
     syncStatus: const SyncStatus.synced(),
   );
+}
+
+final class _RecordingRepository implements CalendarRepository {
+  final loadedDates = <DateTime>[];
+  final completedCards = <String, bool>{};
+  var refreshGoogleCalls = 0;
+
+  final _snapshot = CalendarSnapshot(
+    visibleDate: DateTime.utc(2026, 5, 22),
+    threads: const [
+      CalendarThread(
+        id: 'reminders',
+        name: 'Reminders',
+        group: 'Personal',
+        color: Color(0xFFDB2777),
+      ),
+    ],
+    cards: [
+      TimelineCard(
+        id: 'quote',
+        threadId: 'reminders',
+        title: 'Supplier quote',
+        start: DateTime.utc(2026, 5, 19, 10),
+        end: DateTime.utc(2026, 5, 19, 11),
+        kind: TimelineCardKind.event,
+        syncStatus: const SyncStatus.synced(),
+      ),
+    ],
+    dependencies: const [],
+  );
+
+  @override
+  Future<CalendarSnapshot> loadWeek(DateTime visibleDate) async {
+    loadedDates.add(visibleDate);
+    return _snapshot;
+  }
+
+  @override
+  Future<CalendarArchiveSnapshot> loadArchive() async {
+    return const CalendarArchiveSnapshot(cards: [], threads: []);
+  }
+
+  @override
+  Future<TimelineCard> createCard(TimelineCard card) async => card;
+
+  @override
+  Future<TimelineCard> updateCard(TimelineCard card) async => card;
+
+  @override
+  Future<TimelineCard> rescheduleCard({
+    required String cardId,
+    required DateTime start,
+    required DateTime end,
+  }) async {
+    return _snapshot.cards.first.rescheduled(start: start, end: end);
+  }
+
+  @override
+  Future<void> refreshGoogle() async {
+    refreshGoogleCalls += 1;
+  }
+
+  @override
+  Future<void> completeCard(String cardId, {required bool isCompleted}) async {
+    completedCards[cardId] = isCompleted;
+  }
+
+  @override
+  Future<void> deleteCard(String cardId) async {}
+
+  @override
+  Future<void> archiveCard(String cardId) async {}
+
+  @override
+  Future<void> restoreCard(String cardId) async {}
+
+  @override
+  Future<void> deleteCardForever(String cardId) async {}
+
+  @override
+  Future<void> archiveThread(String threadId) async {}
+
+  @override
+  Future<void> restoreThread(String threadId) async {}
+
+  @override
+  Future<void> deleteThreadForever(String threadId) async {}
 }
 
 final class _FailingWriteRepository implements CalendarRepository {
@@ -326,6 +466,16 @@ final class _FailingWriteRepository implements CalendarRepository {
     required DateTime start,
     required DateTime end,
   }) {
+    throw StateError('calendar write failed');
+  }
+
+  @override
+  Future<void> refreshGoogle() {
+    throw StateError('calendar write failed');
+  }
+
+  @override
+  Future<void> completeCard(String cardId, {required bool isCompleted}) {
     throw StateError('calendar write failed');
   }
 

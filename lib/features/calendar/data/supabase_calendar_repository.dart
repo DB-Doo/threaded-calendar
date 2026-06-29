@@ -1,6 +1,7 @@
 import 'dart:ui' show Color;
 
 import 'package:supabase/supabase.dart';
+import 'package:uuid/uuid.dart';
 
 import '../domain/calendar_models.dart';
 import 'calendar_repository.dart';
@@ -188,12 +189,22 @@ final class SupabaseCalendarRepository implements CalendarRepository {
     : _clock = clock ?? DateTime.now;
 
   static const _calendarSyncFunctionName = 'calendar-sync';
+  static const _tasksSyncFunctionName = 'tasks-sync';
   static const _primaryCalendarId = 'primary';
+  static const _defaultTaskListId = '@default';
+  static const _importedGoogleThreadName = 'Google';
+  static const _importedGoogleThreadGroup = 'Imported';
+  static const _importedGoogleThreadColor = '#4285F4';
   static const _googleWriteFailureMessage = 'Google Calendar write failed';
+  static const _tasksWriteFailureMessage = 'Google Tasks write failed';
   static const _missingGoogleEventIdMessage =
       'Google Calendar response missing event id';
+  static const _missingGoogleTaskIdMessage =
+      'Google Tasks response missing task id';
   static const _createRecoveryFailureMessage =
       'Local calendar update failed after Google create';
+  static const _importRange = Duration(days: 365);
+  static const _uuid = Uuid();
 
   final SupabaseCalendarGateway _gateway;
   final ArchiveClock _clock;
@@ -279,15 +290,12 @@ final class SupabaseCalendarRepository implements CalendarRepository {
   @override
   Future<TimelineCard> createCard(TimelineCard card) async {
     final ownerId = _ownerId;
-    final pendingCard = card.copyWith(
-      googleCalendarId: card.googleCalendarId ?? _primaryCalendarId,
-      syncStatus: const SyncStatus.pending('create'),
-    );
+    final pendingCard = _pendingCreateCard(card);
     final insertedRow = await _gateway.insertCard(
       SupabaseCalendarMapper.cardToRow(pendingCard, ownerId),
     );
     final insertedCard = SupabaseCalendarMapper.cardFromRow(insertedRow);
-    final syncedCard = await _writeGoogle(
+    final syncedCard = await _writeRemote(
       operation: 'create',
       card: insertedCard,
     );
@@ -311,17 +319,13 @@ final class SupabaseCalendarRepository implements CalendarRepository {
   Future<TimelineCard> updateCard(TimelineCard card) async {
     final ownerId = _ownerId;
     final existingCard = await _loadCard(cardId: card.id, ownerId: ownerId);
-    final pendingCard = card.copyWith(
-      googleCalendarId: card.googleCalendarId ?? existingCard.googleCalendarId,
-      googleEventId: card.googleEventId ?? existingCard.googleEventId,
-      syncStatus: const SyncStatus.pending('update'),
-    );
+    final pendingCard = _pendingUpdateCard(card, existingCard);
     await _gateway.updateCard(
       id: pendingCard.id,
       ownerId: ownerId,
       row: SupabaseCalendarMapper.cardToRow(pendingCard, ownerId),
     );
-    final syncedCard = await _writeGoogle(
+    final syncedCard = await _writeRemote(
       operation: 'update',
       card: pendingCard,
     );
@@ -348,7 +352,7 @@ final class SupabaseCalendarRepository implements CalendarRepository {
   Future<void> deleteCard(String cardId) async {
     final ownerId = _ownerId;
     final card = await _loadCard(cardId: cardId, ownerId: ownerId);
-    if (card.googleEventId?.trim().isNotEmpty == true) {
+    if (_hasRemoteIdentity(card)) {
       final pendingCard = card.copyWith(
         syncStatus: const SyncStatus.pending('delete'),
       );
@@ -357,7 +361,7 @@ final class SupabaseCalendarRepository implements CalendarRepository {
         ownerId: ownerId,
         row: SupabaseCalendarMapper.cardToRow(pendingCard, ownerId),
       );
-      final syncedCard = await _writeGoogle(
+      final syncedCard = await _writeRemote(
         operation: 'delete',
         card: pendingCard,
       );
@@ -371,6 +375,67 @@ final class SupabaseCalendarRepository implements CalendarRepository {
       }
     }
     await _gateway.deleteCard(id: cardId, ownerId: ownerId);
+  }
+
+  @override
+  Future<void> refreshGoogle() async {
+    final ownerId = _ownerId;
+    final now = _clock().toUtc();
+    final rangeStart = now.subtract(_importRange);
+    final rangeEnd = now.add(_importRange);
+
+    final calendarData = await _gateway.invokeFunction(
+      _calendarSyncFunctionName,
+      body: {
+        'operation': 'import',
+        'startsAt': rangeStart.toIso8601String(),
+        'endsAt': rangeEnd.toIso8601String(),
+      },
+    );
+    await _importCalendarEvents(ownerId: ownerId, data: calendarData);
+
+    final tasksData = await _gateway.invokeFunction(
+      _tasksSyncFunctionName,
+      body: {
+        'operation': 'import',
+        'dueMin': _dateOnly(rangeStart),
+        'dueMax': _dateOnly(rangeEnd),
+      },
+    );
+    await _importGoogleTasks(ownerId: ownerId, data: tasksData);
+  }
+
+  @override
+  Future<void> completeCard(String cardId, {required bool isCompleted}) async {
+    final ownerId = _ownerId;
+    final card = await _loadCard(cardId: cardId, ownerId: ownerId);
+    if (card.kind != TimelineCardKind.task) {
+      return;
+    }
+
+    final pendingCard =
+        (isCompleted
+                ? card.completedTask(_clock().toUtc())
+                : card.reopenedTask())
+            .copyWith(
+              syncStatus: SyncStatus.pending(
+                isCompleted ? 'complete' : 'reopen',
+              ),
+            );
+    await _gateway.updateCard(
+      id: cardId,
+      ownerId: ownerId,
+      row: SupabaseCalendarMapper.cardToRow(pendingCard, ownerId),
+    );
+    final syncedCard = await _writeGoogleTask(
+      operation: 'complete',
+      card: pendingCard,
+    );
+    await _gateway.updateCard(
+      id: cardId,
+      ownerId: ownerId,
+      row: SupabaseCalendarMapper.cardToRow(syncedCard, ownerId),
+    );
   }
 
   @override
@@ -461,7 +526,223 @@ final class SupabaseCalendarRepository implements CalendarRepository {
     return SupabaseCalendarMapper.threadFromRow(row);
   }
 
-  Future<TimelineCard> _writeGoogle({
+  TimelineCard _pendingCreateCard(TimelineCard card) {
+    if (card.kind == TimelineCardKind.task) {
+      return card.copyWith(
+        googleTaskListId: card.googleTaskListId ?? _defaultTaskListId,
+        googleTaskStatus: card.googleTaskStatus ?? GoogleTaskStatus.needsAction,
+        syncStatus: const SyncStatus.pending('create'),
+      );
+    }
+    return card.copyWith(
+      googleCalendarId: card.googleCalendarId ?? _primaryCalendarId,
+      syncStatus: const SyncStatus.pending('create'),
+    );
+  }
+
+  TimelineCard _pendingUpdateCard(
+    TimelineCard card,
+    TimelineCard existingCard,
+  ) {
+    if (card.kind == TimelineCardKind.task) {
+      return card.copyWith(
+        googleTaskListId:
+            card.googleTaskListId ??
+            existingCard.googleTaskListId ??
+            _defaultTaskListId,
+        googleTaskId: card.googleTaskId ?? existingCard.googleTaskId,
+        googleTaskStatus:
+            card.googleTaskStatus ??
+            existingCard.googleTaskStatus ??
+            GoogleTaskStatus.needsAction,
+        googleTaskCompletedAt:
+            card.googleTaskCompletedAt ?? existingCard.googleTaskCompletedAt,
+        syncStatus: const SyncStatus.pending('update'),
+      );
+    }
+    return card.copyWith(
+      googleCalendarId: card.googleCalendarId ?? existingCard.googleCalendarId,
+      googleEventId: card.googleEventId ?? existingCard.googleEventId,
+      syncStatus: const SyncStatus.pending('update'),
+    );
+  }
+
+  Future<void> _importCalendarEvents({
+    required String ownerId,
+    required Object? data,
+  }) async {
+    if (data is! Map || data['ok'] != true) {
+      return;
+    }
+    final events = data['events'];
+    if (events is! List) {
+      return;
+    }
+
+    CalendarThread? importedThread;
+    for (final item in events) {
+      if (item is! Map) {
+        continue;
+      }
+      final googleCalendarId = _stringOrNull(item['googleCalendarId']);
+      final googleEventId = _stringOrNull(item['googleEventId']);
+      if (googleCalendarId == null || googleEventId == null) {
+        continue;
+      }
+
+      final existingRow = await _gateway.loadCardByGoogleEvent(
+        ownerId: ownerId,
+        googleCalendarId: googleCalendarId,
+        googleEventId: googleEventId,
+      );
+      if (item['status'] == 'cancelled') {
+        if (existingRow != null) {
+          await _gateway.deleteCard(
+            id: existingRow['id'] as String,
+            ownerId: ownerId,
+          );
+        }
+        continue;
+      }
+
+      final title = _stringOrNull(item['title']);
+      final startsAt = _dateTimeOrNull(item['startsAt']);
+      final endsAt = _dateTimeOrNull(item['endsAt']);
+      if (title == null || startsAt == null || endsAt == null) {
+        continue;
+      }
+      final existingCard = existingRow == null
+          ? null
+          : SupabaseCalendarMapper.cardFromRow(existingRow);
+      importedThread ??= await _loadImportedGoogleThread(ownerId);
+      final card = TimelineCard(
+        id: existingCard?.id ?? _uuid.v4(),
+        threadId: existingCard?.threadId ?? importedThread.id,
+        title: title,
+        notes: _optionalString(item['notes']),
+        kind: TimelineCardKind.event,
+        start: startsAt,
+        end: endsAt,
+        syncStatus: const SyncStatus.synced(),
+        googleCalendarId: googleCalendarId,
+        googleEventId: googleEventId,
+      );
+      await _upsertImportedCard(
+        ownerId: ownerId,
+        card: card,
+        existingCard: existingCard,
+      );
+    }
+  }
+
+  Future<void> _importGoogleTasks({
+    required String ownerId,
+    required Object? data,
+  }) async {
+    if (data is! Map || data['ok'] != true) {
+      return;
+    }
+    final tasks = data['tasks'];
+    if (tasks is! List) {
+      return;
+    }
+
+    CalendarThread? importedThread;
+    for (final item in tasks) {
+      if (item is! Map) {
+        continue;
+      }
+      final googleTaskListId = _stringOrNull(item['googleTaskListId']);
+      final googleTaskId = _stringOrNull(item['googleTaskId']);
+      if (googleTaskListId == null || googleTaskId == null) {
+        continue;
+      }
+
+      final existingRow = await _gateway.loadCardByGoogleTask(
+        ownerId: ownerId,
+        googleTaskListId: googleTaskListId,
+        googleTaskId: googleTaskId,
+      );
+      if (item['deleted'] == true) {
+        if (existingRow != null) {
+          await _gateway.deleteCard(
+            id: existingRow['id'] as String,
+            ownerId: ownerId,
+          );
+        }
+        continue;
+      }
+
+      final title = _stringOrNull(item['title']);
+      final status = _googleTaskStatusOrNull(item['status']);
+      if (title == null || status == null) {
+        continue;
+      }
+      final existingCard = existingRow == null
+          ? null
+          : SupabaseCalendarMapper.cardFromRow(existingRow);
+      final start = _taskStart(item['dueDate'], existingCard, _clock().toUtc());
+      importedThread ??= await _loadImportedGoogleThread(ownerId);
+      final card = TimelineCard(
+        id: existingCard?.id ?? _uuid.v4(),
+        threadId: existingCard?.threadId ?? importedThread.id,
+        title: title,
+        notes: _optionalString(item['notes']),
+        kind: TimelineCardKind.task,
+        start: start,
+        end: existingCard?.end ?? start.add(const Duration(hours: 1)),
+        syncStatus: const SyncStatus.synced(),
+        googleTaskListId: googleTaskListId,
+        googleTaskId: googleTaskId,
+        googleTaskStatus: status,
+        googleTaskCompletedAt: _dateTimeOrNull(item['completed']),
+      );
+      await _upsertImportedCard(
+        ownerId: ownerId,
+        card: card,
+        existingCard: existingCard,
+      );
+    }
+  }
+
+  Future<CalendarThread> _loadImportedGoogleThread(String ownerId) async {
+    final row = await _gateway.upsertImportedGoogleThread(
+      ownerId: ownerId,
+      row: {
+        'id': _uuid.v4(),
+        'owner_id': ownerId,
+        'name': _importedGoogleThreadName,
+        'thread_group': _importedGoogleThreadGroup,
+        'color': _importedGoogleThreadColor,
+      },
+    );
+    return SupabaseCalendarMapper.threadFromRow(row);
+  }
+
+  Future<void> _upsertImportedCard({
+    required String ownerId,
+    required TimelineCard card,
+    required TimelineCard? existingCard,
+  }) async {
+    final row = SupabaseCalendarMapper.cardToRow(card, ownerId);
+    if (existingCard == null) {
+      await _gateway.insertCard(row);
+      return;
+    }
+    await _gateway.updateCard(id: card.id, ownerId: ownerId, row: row);
+  }
+
+  Future<TimelineCard> _writeRemote({
+    required String operation,
+    required TimelineCard card,
+  }) {
+    if (card.kind == TimelineCardKind.task) {
+      return _writeGoogleTask(operation: operation, card: card);
+    }
+    return _writeGoogleCalendar(operation: operation, card: card);
+  }
+
+  Future<TimelineCard> _writeGoogleCalendar({
     required String operation,
     required TimelineCard card,
   }) async {
@@ -472,7 +753,11 @@ final class SupabaseCalendarRepository implements CalendarRepository {
         body: {'operation': operation, 'card': _calendarSyncCard(card)},
       );
     } on FunctionException catch (error) {
-      return card.copyWith(syncStatus: SyncStatus.failed(_messageFrom(error)));
+      return card.copyWith(
+        syncStatus: SyncStatus.failed(
+          _messageFrom(error, _googleWriteFailureMessage),
+        ),
+      );
     } catch (_) {
       return card.copyWith(
         syncStatus: const SyncStatus.failed(_googleWriteFailureMessage),
@@ -505,18 +790,65 @@ final class SupabaseCalendarRepository implements CalendarRepository {
     );
   }
 
+  Future<TimelineCard> _writeGoogleTask({
+    required String operation,
+    required TimelineCard card,
+  }) async {
+    final Object? data;
+    try {
+      data = await _gateway.invokeFunction(
+        _tasksSyncFunctionName,
+        body: {'operation': operation, 'task': _tasksSyncTask(card)},
+      );
+    } on FunctionException catch (error) {
+      return card.copyWith(
+        syncStatus: SyncStatus.failed(
+          _messageFrom(error, _tasksWriteFailureMessage),
+        ),
+      );
+    } catch (_) {
+      return card.copyWith(
+        syncStatus: const SyncStatus.failed(_tasksWriteFailureMessage),
+      );
+    }
+    if (data is! Map || data['ok'] != true) {
+      final message = data is Map ? data['errorMessage'] : null;
+      return card.copyWith(
+        syncStatus: SyncStatus.failed(
+          message is String && message.isNotEmpty
+              ? message
+              : _tasksWriteFailureMessage,
+        ),
+      );
+    }
+
+    final googleTaskId = data['googleTaskId'];
+    if (_requiresGoogleTaskId(operation) &&
+        (googleTaskId is! String || googleTaskId.trim().isEmpty)) {
+      return card.copyWith(
+        syncStatus: const SyncStatus.failed(_missingGoogleTaskIdMessage),
+      );
+    }
+
+    return card.copyWith(
+      googleTaskListId: card.googleTaskListId ?? _defaultTaskListId,
+      googleTaskId: googleTaskId is String && googleTaskId.trim().isNotEmpty
+          ? googleTaskId.trim()
+          : card.googleTaskId,
+      googleTaskStatus: card.googleTaskStatus ?? GoogleTaskStatus.needsAction,
+      syncStatus: const SyncStatus.synced(),
+    );
+  }
+
   Future<TimelineCard> _recoverFailedCreate({
     required String ownerId,
     required TimelineCard insertedCard,
     required TimelineCard syncedCard,
   }) async {
     var message = _createRecoveryFailureMessage;
-    String? recoveredGoogleEventId = syncedCard.googleEventId;
-    final googleEventId = syncedCard.googleEventId;
-    if (!syncedCard.syncStatus.isFailed &&
-        googleEventId != null &&
-        googleEventId.trim().isNotEmpty) {
-      final cleanupCard = await _writeGoogle(
+    var recoveredCard = syncedCard;
+    if (!syncedCard.syncStatus.isFailed && _hasRemoteIdentity(syncedCard)) {
+      final cleanupCard = await _writeRemote(
         operation: 'delete',
         card: syncedCard,
       );
@@ -526,12 +858,18 @@ final class SupabaseCalendarRepository implements CalendarRepository {
         message =
             '$_createRecoveryFailureMessage; cleanup failed: $cleanupMessage';
       } else {
-        recoveredGoogleEventId = null;
+        recoveredCard = syncedCard.kind == TimelineCardKind.task
+            ? syncedCard.copyWith(googleTaskId: null)
+            : syncedCard.copyWith(googleEventId: null);
       }
     }
 
     final failedCard = insertedCard.copyWith(
-      googleEventId: recoveredGoogleEventId,
+      googleEventId: recoveredCard.googleEventId,
+      googleTaskListId: recoveredCard.googleTaskListId,
+      googleTaskId: recoveredCard.googleTaskId,
+      googleTaskStatus: recoveredCard.googleTaskStatus,
+      googleTaskCompletedAt: recoveredCard.googleTaskCompletedAt,
       syncStatus: SyncStatus.failed(message),
     );
     final row = await _gateway.updateCard(
@@ -547,10 +885,24 @@ final class SupabaseCalendarRepository implements CalendarRepository {
       'id': card.id,
       'threadId': card.threadId,
       'title': card.title,
+      'notes': card.notes,
       'startsAt': card.start.toUtc().toIso8601String(),
       'endsAt': card.end.toUtc().toIso8601String(),
       'googleCalendarId': card.googleCalendarId ?? _primaryCalendarId,
       'googleEventId': card.googleEventId,
+    };
+  }
+
+  Map<String, dynamic> _tasksSyncTask(TimelineCard card) {
+    return {
+      'id': card.id,
+      'title': card.title,
+      'notes': card.notes,
+      'dueDate': _dateOnly(card.start),
+      'googleTaskListId': card.googleTaskListId ?? _defaultTaskListId,
+      'googleTaskId': card.googleTaskId,
+      'status': (card.googleTaskStatus ?? GoogleTaskStatus.needsAction).name,
+      'completed': card.googleTaskCompletedAt?.toUtc().toIso8601String(),
     };
   }
 
@@ -571,7 +923,75 @@ final class SupabaseCalendarRepository implements CalendarRepository {
     return operation == 'create' || operation == 'update';
   }
 
-  static String _messageFrom(FunctionException error) {
+  static bool _requiresGoogleTaskId(String operation) {
+    return operation == 'create' ||
+        operation == 'update' ||
+        operation == 'complete';
+  }
+
+  static bool _hasRemoteIdentity(TimelineCard card) {
+    if (card.kind == TimelineCardKind.task) {
+      return card.googleTaskId?.trim().isNotEmpty == true;
+    }
+    return card.googleEventId?.trim().isNotEmpty == true;
+  }
+
+  static String _dateOnly(DateTime value) {
+    final utc = value.toUtc();
+    final month = utc.month.toString().padLeft(2, '0');
+    final day = utc.day.toString().padLeft(2, '0');
+    return '${utc.year}-$month-$day';
+  }
+
+  static DateTime _taskStart(
+    Object? dueDate,
+    TimelineCard? existingCard,
+    DateTime fallback,
+  ) {
+    final value = _stringOrNull(dueDate);
+    if (value == null) {
+      return existingCard?.start ??
+          DateTime.utc(fallback.year, fallback.month, fallback.day);
+    }
+    final parsed = DateTime.tryParse(value);
+    if (parsed == null) {
+      return existingCard?.start ??
+          DateTime.utc(fallback.year, fallback.month, fallback.day);
+    }
+    return DateTime.utc(parsed.year, parsed.month, parsed.day);
+  }
+
+  static DateTime? _dateTimeOrNull(Object? value) {
+    if (value is! String) {
+      return null;
+    }
+    return DateTime.tryParse(value)?.toUtc();
+  }
+
+  static String? _stringOrNull(Object? value) {
+    if (value is! String) {
+      return null;
+    }
+    final trimmed = value.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
+  static String? _optionalString(Object? value) {
+    return value is String ? value : null;
+  }
+
+  static GoogleTaskStatus? _googleTaskStatusOrNull(Object? value) {
+    if (value is! String) {
+      return null;
+    }
+    try {
+      return GoogleTaskStatus.fromName(value);
+    } on FormatException {
+      return null;
+    }
+  }
+
+  static String _messageFrom(FunctionException error, String fallback) {
     final details = error.details;
     if (details is Map) {
       final message = details['errorMessage'] ?? details['message'];
@@ -583,7 +1003,7 @@ final class SupabaseCalendarRepository implements CalendarRepository {
     if (reasonPhrase != null && reasonPhrase.trim().isNotEmpty) {
       return reasonPhrase.trim();
     }
-    return _googleWriteFailureMessage;
+    return fallback;
   }
 }
 
@@ -619,9 +1039,26 @@ abstract interface class SupabaseCalendarGateway {
     required String ownerId,
   });
 
+  Future<Map<String, dynamic>?> loadCardByGoogleEvent({
+    required String ownerId,
+    required String googleCalendarId,
+    required String googleEventId,
+  });
+
+  Future<Map<String, dynamic>?> loadCardByGoogleTask({
+    required String ownerId,
+    required String googleTaskListId,
+    required String googleTaskId,
+  });
+
   Future<Map<String, dynamic>> loadThread({
     required String threadId,
     required String ownerId,
+  });
+
+  Future<Map<String, dynamic>> upsertImportedGoogleThread({
+    required String ownerId,
+    required Map<String, dynamic> row,
   });
 
   Future<Map<String, dynamic>> insertCard(Map<String, dynamic> row);
@@ -747,6 +1184,38 @@ final class SupabaseCalendarClientGateway implements SupabaseCalendarGateway {
   }
 
   @override
+  Future<Map<String, dynamic>?> loadCardByGoogleEvent({
+    required String ownerId,
+    required String googleCalendarId,
+    required String googleEventId,
+  }) async {
+    final row = await _client
+        .from('timeline_cards')
+        .select()
+        .eq('owner_id', ownerId)
+        .eq('google_calendar_id', googleCalendarId)
+        .eq('google_event_id', googleEventId)
+        .maybeSingle();
+    return row == null ? null : _row(row);
+  }
+
+  @override
+  Future<Map<String, dynamic>?> loadCardByGoogleTask({
+    required String ownerId,
+    required String googleTaskListId,
+    required String googleTaskId,
+  }) async {
+    final row = await _client
+        .from('timeline_cards')
+        .select()
+        .eq('owner_id', ownerId)
+        .eq('google_task_list_id', googleTaskListId)
+        .eq('google_task_id', googleTaskId)
+        .maybeSingle();
+    return row == null ? null : _row(row);
+  }
+
+  @override
   Future<Map<String, dynamic>> loadThread({
     required String threadId,
     required String ownerId,
@@ -758,6 +1227,29 @@ final class SupabaseCalendarClientGateway implements SupabaseCalendarGateway {
         .eq('owner_id', ownerId)
         .single();
     return _row(row);
+  }
+
+  @override
+  Future<Map<String, dynamic>> upsertImportedGoogleThread({
+    required String ownerId,
+    required Map<String, dynamic> row,
+  }) async {
+    final existing = await _client
+        .from('calendar_threads')
+        .select()
+        .eq('owner_id', ownerId)
+        .eq('name', row['name'] as String)
+        .eq('thread_group', row['thread_group'] as String)
+        .maybeSingle();
+    if (existing != null) {
+      return _row(existing);
+    }
+    final inserted = await _client
+        .from('calendar_threads')
+        .insert(row)
+        .select()
+        .single();
+    return _row(inserted);
   }
 
   @override

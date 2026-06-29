@@ -38,6 +38,10 @@ abstract interface class CalendarRepository {
     required DateTime end,
   });
 
+  Future<void> refreshGoogle();
+
+  Future<void> completeCard(String cardId, {required bool isCompleted});
+
   Future<void> archiveCard(String cardId);
 
   Future<void> restoreCard(String cardId);

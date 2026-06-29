@@ -592,17 +592,78 @@ void main() {
         'id': 'card-new',
         'threadId': 'thread-1',
         'title': 'Supplier quote',
+        'notes': null,
         'startsAt': '2026-05-19T10:00:00.000Z',
         'endsAt': '2026-05-19T11:00:00.000Z',
         'googleCalendarId': 'primary',
         'googleEventId': null,
       },
     });
+    expect(gateway.syncFunctionNames, ['calendar-sync']);
     expect(gateway.updatedCards.last.row['sync_status'], 'synced');
     expect(gateway.updatedCards.last.row['sync_message'], isNull);
     expect(created.googleEventId, 'google-created-1');
     expect(created.syncStatus, isA<SyncedStatus>());
   });
+
+  test('event create invokes calendar-sync with notes', () async {
+    final gateway = _FakeSupabaseCalendarGateway()
+      ..syncResponse = {
+        'ok': true,
+        'googleEventId': 'google-created-1',
+        'updated': '2026-05-19T10:01:00.000Z',
+      };
+    final repository = SupabaseCalendarRepository.withGateway(gateway);
+
+    await repository.createCard(
+      _unsyncedCard().copyWith(notes: 'Call before signing'),
+    );
+
+    expect(gateway.syncFunctionNames, ['calendar-sync']);
+    expect(gateway.syncBodies.single['card']['notes'], 'Call before signing');
+  });
+
+  test(
+    'task create invokes tasks-sync and stores returned Google task id',
+    () async {
+      final gateway = _FakeSupabaseCalendarGateway()
+        ..syncResponse = {
+          'ok': true,
+          'googleTaskId': 'google-task-created-1',
+          'updated': '2026-05-19T10:01:00.000Z',
+        };
+      final repository = SupabaseCalendarRepository.withGateway(gateway);
+
+      final created = await repository.createCard(_unsyncedTask());
+
+      expect(gateway.syncFunctionNames, ['tasks-sync']);
+      expect(gateway.syncBodies.single, {
+        'operation': 'create',
+        'task': {
+          'id': 'task-new',
+          'title': 'Pay bill',
+          'notes': 'Before Friday',
+          'dueDate': '2026-05-22',
+          'googleTaskListId': '@default',
+          'googleTaskId': null,
+          'status': 'needsAction',
+          'completed': null,
+        },
+      });
+      expect(gateway.updatedCards.last.row['google_task_list_id'], '@default');
+      expect(
+        gateway.updatedCards.last.row['google_task_id'],
+        'google-task-created-1',
+      );
+      expect(
+        gateway.updatedCards.last.row['google_task_status'],
+        'needsAction',
+      );
+      expect(created.googleTaskListId, '@default');
+      expect(created.googleTaskId, 'google-task-created-1');
+      expect(created.syncStatus, isA<SyncedStatus>());
+    },
+  );
 
   test('create persists failed sync message from function response', () async {
     final gateway = _FakeSupabaseCalendarGateway()
@@ -799,6 +860,339 @@ void main() {
     expect(gateway.updatedCards.last.row['sync_status'], 'synced');
   });
 
+  test('task update routes to tasks-sync', () async {
+    final gateway = _FakeSupabaseCalendarGateway()
+      ..cards['task-1'] = _cardRow(_existingTask())
+      ..syncResponse = {
+        'ok': true,
+        'googleTaskId': 'google-task-existing-1',
+        'updated': '2026-05-22T10:02:00.000Z',
+      };
+    final repository = SupabaseCalendarRepository.withGateway(gateway);
+
+    await repository.updateCard(
+      _existingTask().copyWith(title: 'Pay bill now'),
+    );
+
+    expect(gateway.syncFunctionNames, ['tasks-sync']);
+    expect(gateway.syncBodies.single['operation'], 'update');
+    expect(
+      gateway.syncBodies.single['task']['googleTaskId'],
+      'google-task-existing-1',
+    );
+    expect(gateway.updatedCards.last.row['sync_status'], 'synced');
+  });
+
+  test('event update and delete still route to calendar-sync', () async {
+    final gateway = _FakeSupabaseCalendarGateway()
+      ..syncResponse = {
+        'ok': true,
+        'googleEventId': 'google-existing-1',
+        'updated': '2026-05-19T10:02:00.000Z',
+      };
+    final repository = SupabaseCalendarRepository.withGateway(gateway);
+
+    await repository.updateCard(_existingCard().copyWith(title: 'Updated'));
+    await repository.deleteCard('card-1');
+
+    expect(gateway.syncFunctionNames, ['calendar-sync', 'calendar-sync']);
+    expect(gateway.syncBodies.map((body) => body['operation']), [
+      'update',
+      'delete',
+    ]);
+  });
+
+  test('task delete routes to tasks-sync', () async {
+    final gateway = _FakeSupabaseCalendarGateway()
+      ..cards['task-1'] = _cardRow(_existingTask())
+      ..syncResponse = {'ok': true, 'googleTaskId': 'google-task-existing-1'};
+    final repository = SupabaseCalendarRepository.withGateway(gateway);
+
+    await repository.deleteCard('task-1');
+
+    expect(gateway.syncFunctionNames, ['tasks-sync']);
+    expect(gateway.syncBodies.single['operation'], 'delete');
+    expect(
+      gateway.syncBodies.single['task']['googleTaskId'],
+      'google-task-existing-1',
+    );
+    expect(gateway.deletedCards, ['task-1']);
+  });
+
+  test('task write failure persists failed sync status with message', () async {
+    final gateway = _FakeSupabaseCalendarGateway()
+      ..cards['task-1'] = _cardRow(_existingTask())
+      ..syncResponse = {'ok': false, 'errorMessage': 'Tasks quota exceeded'};
+    final repository = SupabaseCalendarRepository.withGateway(gateway);
+
+    final updated = await repository.updateCard(_existingTask());
+
+    expect(gateway.syncFunctionNames, ['tasks-sync']);
+    expect(gateway.updatedCards.last.row['sync_status'], 'failed');
+    expect(
+      gateway.updatedCards.last.row['sync_message'],
+      'Tasks quota exceeded',
+    );
+    expect(
+      updated.syncStatus,
+      isA<FailedSyncStatus>().having(
+        (status) => status.message,
+        'message',
+        'Tasks quota exceeded',
+      ),
+    );
+  });
+
+  test('completeCard completes a Google task through tasks-sync', () async {
+    final gateway = _FakeSupabaseCalendarGateway()
+      ..cards['task-1'] = _cardRow(_existingTask())
+      ..syncResponse = {'ok': true, 'googleTaskId': 'google-task-existing-1'};
+    final repository = SupabaseCalendarRepository.withGateway(
+      gateway,
+      clock: () => DateTime.utc(2026, 5, 23, 12, 30),
+    );
+
+    await repository.completeCard('task-1', isCompleted: true);
+
+    expect(gateway.syncFunctionNames, ['tasks-sync']);
+    expect(gateway.syncBodies.single['operation'], 'complete');
+    expect(gateway.syncBodies.single['task']['status'], 'completed');
+    expect(
+      gateway.syncBodies.single['task']['completed'],
+      '2026-05-23T12:30:00.000Z',
+    );
+    expect(gateway.updatedCards.first.row['sync_status'], 'pending');
+    expect(gateway.updatedCards.first.row['google_task_status'], 'completed');
+    expect(
+      gateway.updatedCards.first.row['google_task_completed_at'],
+      '2026-05-23T12:30:00.000Z',
+    );
+    expect(gateway.updatedCards.last.row['sync_status'], 'synced');
+  });
+
+  test('completeCard reopens a Google task through tasks-sync', () async {
+    final gateway = _FakeSupabaseCalendarGateway()
+      ..cards['task-1'] = _cardRow(
+        _existingTask().copyWith(
+          googleTaskStatus: GoogleTaskStatus.completed,
+          googleTaskCompletedAt: DateTime.utc(2026, 5, 23, 12, 30),
+        ),
+      )
+      ..syncResponse = {'ok': true, 'googleTaskId': 'google-task-existing-1'};
+    final repository = SupabaseCalendarRepository.withGateway(gateway);
+
+    await repository.completeCard('task-1', isCompleted: false);
+
+    expect(gateway.syncFunctionNames, ['tasks-sync']);
+    expect(gateway.syncBodies.single['operation'], 'complete');
+    expect(gateway.syncBodies.single['task']['status'], 'needsAction');
+    expect(gateway.syncBodies.single['task']['completed'], isNull);
+    expect(gateway.updatedCards.first.row['google_task_status'], 'needsAction');
+    expect(gateway.updatedCards.first.row['google_task_completed_at'], isNull);
+    expect(gateway.updatedCards.last.row['sync_status'], 'synced');
+  });
+
+  test('completeCard ignores non-task cards', () async {
+    final gateway = _FakeSupabaseCalendarGateway();
+    final repository = SupabaseCalendarRepository.withGateway(gateway);
+
+    await repository.completeCard('card-1', isCompleted: true);
+
+    expect(gateway.syncFunctionNames, isEmpty);
+    expect(gateway.updatedCards, isEmpty);
+  });
+
+  test(
+    'refreshGoogle imports Calendar events and Tasks into imported thread',
+    () async {
+      final gateway = _FakeSupabaseCalendarGateway()
+        ..syncResponses.addAll([
+          {
+            'ok': true,
+            'events': [
+              {
+                'googleCalendarId': 'primary',
+                'googleEventId': 'remote-event-1',
+                'title': 'Imported meeting',
+                'notes': 'Bring agenda',
+                'startsAt': '2026-05-20T14:00:00.000Z',
+                'endsAt': '2026-05-20T15:00:00.000Z',
+                'status': 'confirmed',
+              },
+            ],
+          },
+          {
+            'ok': true,
+            'tasks': [
+              {
+                'googleTaskListId': '@default',
+                'googleTaskId': 'remote-task-1',
+                'title': 'Imported task',
+                'notes': 'From Google Tasks',
+                'dueDate': '2026-05-21',
+                'status': 'needsAction',
+              },
+            ],
+          },
+        ]);
+      final repository = SupabaseCalendarRepository.withGateway(gateway);
+
+      await repository.refreshGoogle();
+
+      expect(gateway.syncFunctionNames, ['calendar-sync', 'tasks-sync']);
+      expect(gateway.syncBodies.map((body) => body['operation']), [
+        'import',
+        'import',
+      ]);
+      expect(gateway.importedGoogleThreadUpserts, 2);
+      expect(gateway.threads.keys, contains(gateway.importedGoogleThreadId));
+      final importedCards = gateway.cards.values.where(
+        (row) =>
+            row['google_event_id'] == 'remote-event-1' ||
+            row['google_task_id'] == 'remote-task-1',
+      );
+      expect(importedCards, hasLength(2));
+      expect(importedCards.map((row) => row['thread_id']).toSet(), {
+        gateway.importedGoogleThreadId,
+      });
+    },
+  );
+
+  test(
+    'refreshGoogle updates existing imported rows instead of duplicating',
+    () async {
+      final existingEvent = _existingCard().copyWith(
+        id: 'event-existing',
+        title: 'Old event title',
+        googleEventId: 'remote-event-1',
+      );
+      final existingTask = _existingTask().copyWith(
+        id: 'task-existing',
+        title: 'Old task title',
+        googleTaskId: 'remote-task-1',
+      );
+      final gateway = _FakeSupabaseCalendarGateway()
+        ..cards['event-existing'] = _cardRow(existingEvent)
+        ..cards['task-existing'] = _cardRow(existingTask)
+        ..syncResponses.addAll([
+          {
+            'ok': true,
+            'events': [
+              {
+                'googleCalendarId': 'primary',
+                'googleEventId': 'remote-event-1',
+                'title': 'Updated event title',
+                'startsAt': '2026-05-20T14:00:00.000Z',
+                'endsAt': '2026-05-20T15:00:00.000Z',
+              },
+            ],
+          },
+          {
+            'ok': true,
+            'tasks': [
+              {
+                'googleTaskListId': '@default',
+                'googleTaskId': 'remote-task-1',
+                'title': 'Updated task title',
+                'dueDate': '2026-05-21',
+                'status': 'completed',
+                'completed': '2026-05-21T18:00:00.000Z',
+              },
+            ],
+          },
+        ]);
+      final repository = SupabaseCalendarRepository.withGateway(gateway);
+
+      await repository.refreshGoogle();
+
+      expect(gateway.insertedCards, isEmpty);
+      expect(
+        gateway.updatedCards.map((call) => call.id),
+        containsAll(['event-existing', 'task-existing']),
+      );
+      expect(gateway.cards['event-existing']!['title'], 'Updated event title');
+      expect(gateway.cards['task-existing']!['title'], 'Updated task title');
+      expect(
+        gateway.cards['task-existing']!['google_task_completed_at'],
+        '2026-05-21T18:00:00.000Z',
+      );
+    },
+  );
+
+  test(
+    'refreshGoogle deletes known Calendar tombstones and ignores unknown',
+    () async {
+      final gateway = _FakeSupabaseCalendarGateway()
+        ..cards['event-existing'] = _cardRow(
+          _existingCard().copyWith(
+            id: 'event-existing',
+            googleEventId: 'remote-event-1',
+          ),
+        )
+        ..syncResponses.addAll([
+          {
+            'ok': true,
+            'events': [
+              {
+                'googleCalendarId': 'primary',
+                'googleEventId': 'remote-event-1',
+                'status': 'cancelled',
+              },
+              {
+                'googleCalendarId': 'primary',
+                'googleEventId': 'unknown-event',
+                'status': 'cancelled',
+              },
+            ],
+          },
+          {'ok': true, 'tasks': []},
+        ]);
+      final repository = SupabaseCalendarRepository.withGateway(gateway);
+
+      await repository.refreshGoogle();
+
+      expect(gateway.deletedCards, ['event-existing']);
+      expect(gateway.cards.containsKey('event-existing'), isFalse);
+    },
+  );
+
+  test(
+    'refreshGoogle deletes known Google task tombstones and ignores unknown',
+    () async {
+      final gateway = _FakeSupabaseCalendarGateway()
+        ..cards['task-existing'] = _cardRow(
+          _existingTask().copyWith(
+            id: 'task-existing',
+            googleTaskId: 'remote-task-1',
+          ),
+        )
+        ..syncResponses.addAll([
+          {'ok': true, 'events': []},
+          {
+            'ok': true,
+            'tasks': [
+              {
+                'googleTaskListId': '@default',
+                'googleTaskId': 'remote-task-1',
+                'deleted': true,
+              },
+              {
+                'googleTaskListId': '@default',
+                'googleTaskId': 'unknown-task',
+                'deleted': true,
+              },
+            ],
+          },
+        ]);
+      final repository = SupabaseCalendarRepository.withGateway(gateway);
+
+      await repository.refreshGoogle();
+
+      expect(gateway.deletedCards, ['task-existing']);
+      expect(gateway.cards.containsKey('task-existing'), isFalse);
+    },
+  );
+
   test('delete failure preserves local row with failed status', () async {
     final gateway = _FakeSupabaseCalendarGateway()
       ..syncResponse = {'ok': false, 'errorMessage': 'Delete denied'};
@@ -962,6 +1356,19 @@ TimelineCard _unsyncedCard() {
   );
 }
 
+TimelineCard _unsyncedTask() {
+  return TimelineCard(
+    id: 'task-new',
+    threadId: 'thread-1',
+    title: 'Pay bill',
+    notes: 'Before Friday',
+    kind: TimelineCardKind.task,
+    start: DateTime.utc(2026, 5, 22, 9),
+    end: DateTime.utc(2026, 5, 22, 10),
+    syncStatus: const SyncStatus.synced(),
+  );
+}
+
 TimelineCard _existingCard() {
   return TimelineCard(
     id: 'card-1',
@@ -972,6 +1379,22 @@ TimelineCard _existingCard() {
     end: DateTime.utc(2026, 5, 19, 11),
     googleCalendarId: 'primary',
     googleEventId: 'google-existing-1',
+    syncStatus: const SyncStatus.synced(),
+  );
+}
+
+TimelineCard _existingTask() {
+  return TimelineCard(
+    id: 'task-1',
+    threadId: 'thread-1',
+    title: 'Pay bill',
+    notes: 'Before Friday',
+    kind: TimelineCardKind.task,
+    start: DateTime.utc(2026, 5, 22, 9),
+    end: DateTime.utc(2026, 5, 22, 10),
+    googleTaskListId: '@default',
+    googleTaskId: 'google-task-existing-1',
+    googleTaskStatus: GoogleTaskStatus.needsAction,
     syncStatus: const SyncStatus.synced(),
   );
 }
@@ -1040,8 +1463,11 @@ final class _FakeSupabaseCalendarGateway implements SupabaseCalendarGateway {
   final updatedThreads = <_UpdatedThreadCall>[];
   final deletedCards = <String>[];
   final deletedThreads = <String>[];
+  final syncFunctionNames = <String>[];
   final syncBodies = <Map<String, dynamic>>[];
   final loadedCardIds = <String>[];
+  var importedGoogleThreadUpserts = 0;
+  final importedGoogleThreadId = 'imported-google-thread';
   var _updateCallCount = 0;
 
   String? loadedThreadsForOwner;
@@ -1194,10 +1620,58 @@ final class _FakeSupabaseCalendarGateway implements SupabaseCalendarGateway {
   }
 
   @override
+  Future<Map<String, dynamic>?> loadCardByGoogleEvent({
+    required String ownerId,
+    required String googleCalendarId,
+    required String googleEventId,
+  }) async {
+    for (final row in cards.values) {
+      if (row['google_calendar_id'] == googleCalendarId &&
+          row['google_event_id'] == googleEventId) {
+        return Map<String, dynamic>.from(row);
+      }
+    }
+    return null;
+  }
+
+  @override
+  Future<Map<String, dynamic>?> loadCardByGoogleTask({
+    required String ownerId,
+    required String googleTaskListId,
+    required String googleTaskId,
+  }) async {
+    for (final row in cards.values) {
+      if (row['google_task_list_id'] == googleTaskListId &&
+          row['google_task_id'] == googleTaskId) {
+        return Map<String, dynamic>.from(row);
+      }
+    }
+    return null;
+  }
+
+  @override
+  Future<Map<String, dynamic>> upsertImportedGoogleThread({
+    required String ownerId,
+    required Map<String, dynamic> row,
+  }) async {
+    importedGoogleThreadUpserts += 1;
+    return threads.putIfAbsent(importedGoogleThreadId, () {
+      return {
+        'id': importedGoogleThreadId,
+        'owner_id': ownerId,
+        'name': 'Google',
+        'thread_group': 'Imported',
+        'color': '#4285F4',
+      };
+    });
+  }
+
+  @override
   Future<Object?> invokeFunction(
     String name, {
     required Map<String, dynamic> body,
   }) async {
+    syncFunctionNames.add(name);
     syncBodies.add(Map<String, dynamic>.from(body));
     final error = syncError;
     if (error != null) {

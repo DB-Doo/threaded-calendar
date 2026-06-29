@@ -58,6 +58,16 @@ mixin _UnsupportedArchiveOperations implements CalendarRepository {
   }
 
   @override
+  Future<void> refreshGoogle() {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> completeCard(String cardId, {required bool isCompleted}) {
+    throw UnimplementedError();
+  }
+
+  @override
   Future<void> archiveCard(String cardId) {
     throw UnimplementedError();
   }
