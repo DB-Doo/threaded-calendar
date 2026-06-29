@@ -119,6 +119,37 @@ Deno.test("ignores non-positive and non-finite token expirations", async () => {
   }
 });
 
+Deno.test("ignores huge finite token expirations outside date range", async () => {
+  const saved: unknown[] = [];
+  const store: GoogleTokenStore = {
+    save: async (tokenSet) => {
+      saved.push(tokenSet);
+    },
+    load: async () => null,
+  };
+
+  const response = await handleTokenBootstrap(
+    {
+      providerToken: "google-access",
+      providerRefreshToken: "google-refresh",
+      expiresIn: Number.MAX_VALUE,
+      requiredScopes,
+    },
+    { userId: "user-1" },
+    store,
+    () => 1000,
+  );
+
+  assertEquals(response, { ok: true });
+  assertEquals(saved, [{
+    userId: "user-1",
+    accessToken: "google-access",
+    refreshToken: "google-refresh",
+    expiresAt: null,
+    scopes: requiredScopes,
+  }]);
+});
+
 Deno.test("rejects missing refresh token", async () => {
   const response = await handleTokenBootstrap(
     {

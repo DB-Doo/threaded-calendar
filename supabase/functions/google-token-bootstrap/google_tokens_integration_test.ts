@@ -34,7 +34,7 @@ Deno.test("google oauth token migration enables RLS and denies client access", a
 
 Deno.test({
   name:
-    "supabase integration stores tokens with service role and denies anon table writes (requires SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY)",
+    "supabase integration stores tokens with service role and denies authenticated client access (requires SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY)",
   ignore: missingEnv.length > 0,
   async fn() {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
@@ -63,35 +63,62 @@ Deno.test({
 
     let shouldCleanupUser = true;
     try {
-      const deniedInsert = await anonClient
+      const { error: signInError } = await anonClient.auth.signInWithPassword({
+        email,
+        password,
+      });
+      assert(!signInError, signInError?.message);
+
+      const expectedTokenSet = {
+        userId,
+        accessToken: "service-access",
+        refreshToken: "service-refresh",
+        expiresAt: 1_700_000_000,
+        scopes: ["scope-a", "scope-b"],
+      };
+
+      await store.save(expectedTokenSet);
+
+      assertEquals(await store.load(userId), expectedTokenSet);
+
+      const directSelect = await anonClient
         .from("google_oauth_tokens")
-        .insert({
+        .select()
+        .eq("owner_id", userId);
+      if (directSelect.error == null) {
+        assertEquals(
+          directSelect.data,
+          [],
+          "Authenticated client unexpectedly read google_oauth_tokens",
+        );
+      }
+
+      await anonClient
+        .from("google_oauth_tokens")
+        .upsert({
           owner_id: userId,
-          access_token: "anon-access",
-          refresh_token: "anon-refresh",
-          expires_at: new Date(1_700_000_000_000).toISOString(),
-          scopes: ["anon-scope"],
+          access_token: "auth-upserted-access",
+          refresh_token: "auth-upserted-refresh",
+          expires_at: new Date(1_800_000_000_000).toISOString(),
+          scopes: ["auth-upserted-scope"],
         });
-      assert(
-        deniedInsert.error != null,
-        "Anon client unexpectedly wrote google_oauth_tokens",
-      );
+      assertEquals(await store.load(userId), expectedTokenSet);
 
-      await store.save({
-        userId,
-        accessToken: "service-access",
-        refreshToken: "service-refresh",
-        expiresAt: 1_700_000_000,
-        scopes: ["scope-a", "scope-b"],
-      });
+      await anonClient
+        .from("google_oauth_tokens")
+        .update({
+          access_token: "auth-updated-access",
+          refresh_token: "auth-updated-refresh",
+          scopes: ["auth-updated-scope"],
+        })
+        .eq("owner_id", userId);
+      assertEquals(await store.load(userId), expectedTokenSet);
 
-      assertEquals(await store.load(userId), {
-        userId,
-        accessToken: "service-access",
-        refreshToken: "service-refresh",
-        expiresAt: 1_700_000_000,
-        scopes: ["scope-a", "scope-b"],
-      });
+      await anonClient
+        .from("google_oauth_tokens")
+        .delete()
+        .eq("owner_id", userId);
+      assertEquals(await store.load(userId), expectedTokenSet);
 
       const { error: deleteError } = await serviceClient.auth.admin.deleteUser(
         userId,

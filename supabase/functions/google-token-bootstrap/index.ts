@@ -57,19 +57,44 @@ export async function handleTokenBootstrap(
       )
       .map((scope) => scope.trim())
     : [];
+  const expiresAt = expiresAtFromExpiresIn(request.expiresIn, nowSeconds());
 
   await store.save({
     userId: context.userId,
     accessToken: request.providerToken.trim(),
     refreshToken: request.providerRefreshToken.trim(),
-    expiresAt: typeof request.expiresIn === "number" &&
-        Number.isFinite(request.expiresIn) &&
-        request.expiresIn > 0
-      ? nowSeconds() + request.expiresIn
-      : null,
+    expiresAt,
     scopes: requiredScopes,
   });
   return { ok: true };
+}
+
+function expiresAtFromExpiresIn(
+  expiresIn: unknown,
+  nowSeconds: number,
+): number | null {
+  if (
+    typeof expiresIn !== "number" ||
+    !Number.isFinite(expiresIn) ||
+    expiresIn <= 0
+  ) {
+    return null;
+  }
+
+  const expiresAt = nowSeconds + expiresIn;
+  const expiresAtMillis = expiresAt * 1000;
+  if (
+    !Number.isFinite(expiresAt) ||
+    !Number.isSafeInteger(expiresAt) ||
+    expiresAt <= 0 ||
+    !Number.isFinite(expiresAtMillis) ||
+    !Number.isSafeInteger(expiresAtMillis) ||
+    expiresAtMillis > 8_640_000_000_000_000
+  ) {
+    return null;
+  }
+
+  return expiresAt;
 }
 
 export async function handleHttpRequest(
