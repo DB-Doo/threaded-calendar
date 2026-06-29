@@ -95,6 +95,62 @@ void main() {
   );
 
   test(
+    'callback reports reconnect when provider token is missing or blank',
+    () async {
+      for (final providerToken in <String?>[null, '  ']) {
+        final gateway = _FakeGoogleAuthGateway()
+          ..callbackSession = GoogleAuthSession(
+            supabaseAccessToken: 'supabase-jwt',
+            providerToken: providerToken,
+            providerRefreshToken: 'google-refresh',
+            expiresIn: 3600,
+          );
+        final controller = GoogleAuthController(gateway);
+
+        final state = await controller.handleCallback(
+          Uri.parse('http://127.0.0.1:56691/#access_token=supabase-jwt'),
+        );
+
+        expect(state, GoogleConnectionState.reconnectNeeded);
+        expect(gateway.bootstrapBodies, isEmpty);
+      }
+    },
+  );
+
+  test(
+    'callback reports reconnect when provider refresh token is blank',
+    () async {
+      final gateway = _FakeGoogleAuthGateway()
+        ..callbackSession = const GoogleAuthSession(
+          supabaseAccessToken: 'supabase-jwt',
+          providerToken: 'google-access',
+          providerRefreshToken: '  ',
+          expiresIn: 3600,
+        );
+      final controller = GoogleAuthController(gateway);
+
+      final state = await controller.handleCallback(
+        Uri.parse('http://127.0.0.1:56691/#access_token=supabase-jwt'),
+      );
+
+      expect(state, GoogleConnectionState.reconnectNeeded);
+      expect(gateway.bootstrapBodies, isEmpty);
+    },
+  );
+
+  test('callback reports signed out when no session is returned', () async {
+    final gateway = _FakeGoogleAuthGateway();
+    final controller = GoogleAuthController(gateway);
+
+    final state = await controller.handleCallback(
+      Uri.parse('http://127.0.0.1:56691/#access_token=supabase-jwt'),
+    );
+
+    expect(state, GoogleConnectionState.signedOut);
+    expect(gateway.bootstrapBodies, isEmpty);
+  });
+
+  test(
     'callback reports reconnect when bootstrap function requires reconnect',
     () async {
       final gateway = _FakeGoogleAuthGateway()
@@ -146,6 +202,29 @@ void main() {
     },
   );
 
+  test('callback reports failed when bootstrap function throws', () async {
+    final gateway = _FakeGoogleAuthGateway()
+      ..callbackSession = const GoogleAuthSession(
+        supabaseAccessToken: 'supabase-jwt',
+        providerToken: 'google-access',
+        providerRefreshToken: 'google-refresh',
+        expiresIn: 3600,
+      )
+      ..bootstrapException = StateError('Bootstrap failed');
+    final controller = GoogleAuthController(gateway);
+
+    final state = await controller.handleCallback(
+      Uri.parse('http://127.0.0.1:56691/#access_token=supabase-jwt'),
+    );
+
+    expect(state, GoogleConnectionState.failed);
+    expect(gateway.bootstrapBodies.single, {
+      'providerToken': 'google-access',
+      'providerRefreshToken': 'google-refresh',
+      'requiredScopes': GoogleAuthController.requiredScopes,
+    });
+  });
+
   test('callback reports signed out when callback parsing fails', () async {
     final gateway = _FakeGoogleAuthGateway()
       ..callbackException = const FormatException('Malformed callback URL');
@@ -192,6 +271,7 @@ final class _FakeGoogleAuthGateway implements GoogleAuthGateway {
   final bootstrapBodies = <Map<String, Object?>>[];
   GoogleAuthSession? callbackSession;
   Object? callbackException;
+  Object? bootstrapException;
   GoogleAuthBootstrapResult bootstrapResult =
       const GoogleAuthBootstrapResult.ok();
 
@@ -228,6 +308,10 @@ final class _FakeGoogleAuthGateway implements GoogleAuthGateway {
     Map<String, Object?> body,
   ) async {
     bootstrapBodies.add(body);
+    final exception = bootstrapException;
+    if (exception != null) {
+      Error.throwWithStackTrace(exception, StackTrace.current);
+    }
     return bootstrapResult;
   }
 }
