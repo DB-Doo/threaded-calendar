@@ -571,12 +571,17 @@ final class SupabaseCalendarRepository implements CalendarRepository {
     required String ownerId,
     required Object? data,
   }) async {
-    if (data is! Map || data['ok'] != true) {
-      return;
+    if (data is! Map) {
+      throw StateError('Google Calendar refresh failed');
+    }
+    if (data['ok'] != true) {
+      throw StateError(
+        _importFailureMessage(data, 'Google Calendar refresh failed'),
+      );
     }
     final events = data['events'];
     if (events is! List) {
-      return;
+      throw StateError('Google Calendar refresh failed');
     }
 
     CalendarThread? importedThread;
@@ -614,10 +619,12 @@ final class SupabaseCalendarRepository implements CalendarRepository {
       final existingCard = existingRow == null
           ? null
           : SupabaseCalendarMapper.cardFromRow(existingRow);
-      importedThread ??= await _loadImportedGoogleThread(ownerId);
+      final threadId =
+          existingCard?.threadId ??
+          (importedThread ??= await _loadImportedGoogleThread(ownerId)).id;
       final card = TimelineCard(
         id: existingCard?.id ?? _uuid.v4(),
-        threadId: existingCard?.threadId ?? importedThread.id,
+        threadId: threadId,
         title: title,
         notes: _optionalString(item['notes']),
         kind: TimelineCardKind.event,
@@ -626,6 +633,8 @@ final class SupabaseCalendarRepository implements CalendarRepository {
         syncStatus: const SyncStatus.synced(),
         googleCalendarId: googleCalendarId,
         googleEventId: googleEventId,
+        archivedAt: existingCard?.archivedAt,
+        archiveExpiresAt: existingCard?.archiveExpiresAt,
       );
       await _upsertImportedCard(
         ownerId: ownerId,
@@ -639,12 +648,17 @@ final class SupabaseCalendarRepository implements CalendarRepository {
     required String ownerId,
     required Object? data,
   }) async {
-    if (data is! Map || data['ok'] != true) {
-      return;
+    if (data is! Map) {
+      throw StateError('Google Tasks refresh failed');
+    }
+    if (data['ok'] != true) {
+      throw StateError(
+        _importFailureMessage(data, 'Google Tasks refresh failed'),
+      );
     }
     final tasks = data['tasks'];
     if (tasks is! List) {
-      return;
+      throw StateError('Google Tasks refresh failed');
     }
 
     CalendarThread? importedThread;
@@ -673,7 +687,7 @@ final class SupabaseCalendarRepository implements CalendarRepository {
         continue;
       }
 
-      final title = _stringOrNull(item['title']);
+      final title = _taskImportTitle(item['title']);
       final status = _googleTaskStatusOrNull(item['status']);
       if (title == null || status == null) {
         continue;
@@ -683,10 +697,12 @@ final class SupabaseCalendarRepository implements CalendarRepository {
           : SupabaseCalendarMapper.cardFromRow(existingRow);
       final start = _taskStart(item['dueDate'], existingCard, _clock().toUtc());
       final end = _taskEnd(start, existingCard);
-      importedThread ??= await _loadImportedGoogleThread(ownerId);
+      final threadId =
+          existingCard?.threadId ??
+          (importedThread ??= await _loadImportedGoogleThread(ownerId)).id;
       final card = TimelineCard(
         id: existingCard?.id ?? _uuid.v4(),
-        threadId: existingCard?.threadId ?? importedThread.id,
+        threadId: threadId,
         title: title,
         notes: _optionalString(item['notes']),
         kind: TimelineCardKind.task,
@@ -697,6 +713,8 @@ final class SupabaseCalendarRepository implements CalendarRepository {
         googleTaskId: googleTaskId,
         googleTaskStatus: status,
         googleTaskCompletedAt: _dateTimeOrNull(item['completed']),
+        archivedAt: existingCard?.archivedAt,
+        archiveExpiresAt: existingCard?.archiveExpiresAt,
       );
       await _upsertImportedCard(
         ownerId: ownerId,
@@ -990,6 +1008,10 @@ final class SupabaseCalendarRepository implements CalendarRepository {
     return value is String ? value : null;
   }
 
+  static String? _taskImportTitle(Object? value) {
+    return value is String ? value : null;
+  }
+
   static GoogleTaskStatus? _googleTaskStatusOrNull(Object? value) {
     if (value is! String) {
       return null;
@@ -999,6 +1021,17 @@ final class SupabaseCalendarRepository implements CalendarRepository {
     } on FormatException {
       return null;
     }
+  }
+
+  static String _importFailureMessage(
+    Map<dynamic, dynamic> data,
+    String fallback,
+  ) {
+    final message = data['errorMessage'];
+    if (message is String && message.trim().isNotEmpty) {
+      return message.trim();
+    }
+    return fallback;
   }
 
   static String _messageFrom(FunctionException error, String fallback) {

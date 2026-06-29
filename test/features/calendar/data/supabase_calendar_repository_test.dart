@@ -1127,6 +1127,146 @@ void main() {
     },
   );
 
+  test('refreshGoogle preserves archive metadata on existing rows', () async {
+    final archivedAt = DateTime.utc(2026, 6);
+    final archiveExpiresAt = DateTime.utc(2026, 7);
+    final existingEvent = _existingCard().copyWith(
+      id: 'event-existing',
+      googleEventId: 'remote-event-1',
+      archivedAt: archivedAt,
+      archiveExpiresAt: archiveExpiresAt,
+    );
+    final existingTask = _existingTask().copyWith(
+      id: 'task-existing',
+      googleTaskId: 'remote-task-1',
+      archivedAt: archivedAt,
+      archiveExpiresAt: archiveExpiresAt,
+    );
+    final gateway = _FakeSupabaseCalendarGateway()
+      ..cards['event-existing'] = _cardRow(existingEvent)
+      ..cards['task-existing'] = _cardRow(existingTask)
+      ..syncResponses.addAll([
+        {
+          'ok': true,
+          'events': [
+            {
+              'googleCalendarId': 'primary',
+              'googleEventId': 'remote-event-1',
+              'title': 'Updated archived event',
+              'startsAt': '2026-05-20T14:00:00.000Z',
+              'endsAt': '2026-05-20T15:00:00.000Z',
+            },
+          ],
+        },
+        {
+          'ok': true,
+          'tasks': [
+            {
+              'googleTaskListId': '@default',
+              'googleTaskId': 'remote-task-1',
+              'title': 'Updated archived task',
+              'dueDate': '2026-05-21',
+              'status': 'needsAction',
+            },
+          ],
+        },
+      ]);
+    final repository = SupabaseCalendarRepository.withGateway(gateway);
+
+    await repository.refreshGoogle();
+
+    expect(
+      gateway.cards['event-existing']!['archived_at'],
+      '2026-06-01T00:00:00.000Z',
+    );
+    expect(
+      gateway.cards['event-existing']!['archive_expires_at'],
+      '2026-07-01T00:00:00.000Z',
+    );
+    expect(
+      gateway.cards['task-existing']!['archived_at'],
+      '2026-06-01T00:00:00.000Z',
+    );
+    expect(
+      gateway.cards['task-existing']!['archive_expires_at'],
+      '2026-07-01T00:00:00.000Z',
+    );
+  });
+
+  test(
+    'refreshGoogle upserts hidden non-deleted task with empty title',
+    () async {
+      final gateway = _FakeSupabaseCalendarGateway()
+        ..syncResponses.addAll([
+          {'ok': true, 'events': []},
+          {
+            'ok': true,
+            'tasks': [
+              {
+                'googleTaskListId': '@default',
+                'googleTaskId': 'hidden-task-1',
+                'title': '',
+                'dueDate': '2026-05-21',
+                'status': 'completed',
+                'completed': '2026-05-21T18:00:00.000Z',
+                'hidden': true,
+              },
+            ],
+          },
+        ]);
+      final repository = SupabaseCalendarRepository.withGateway(gateway);
+
+      await repository.refreshGoogle();
+
+      final hiddenTask = gateway.cards.values.singleWhere(
+        (row) => row['google_task_id'] == 'hidden-task-1',
+      );
+      expect(hiddenTask['title'], '');
+      expect(hiddenTask['google_task_status'], 'completed');
+      expect(
+        hiddenTask['google_task_completed_at'],
+        '2026-05-21T18:00:00.000Z',
+      );
+    },
+  );
+
+  test('refreshGoogle surfaces Calendar import failures', () async {
+    final gateway = _FakeSupabaseCalendarGateway()
+      ..syncResponse = {'ok': false, 'errorMessage': 'Calendar import denied'};
+    final repository = SupabaseCalendarRepository.withGateway(gateway);
+
+    await expectLater(
+      repository.refreshGoogle(),
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          'Calendar import denied',
+        ),
+      ),
+    );
+  });
+
+  test('refreshGoogle surfaces Tasks import failures', () async {
+    final gateway = _FakeSupabaseCalendarGateway()
+      ..syncResponses.addAll([
+        {'ok': true, 'events': []},
+        {'ok': false, 'errorMessage': 'Tasks import denied'},
+      ]);
+    final repository = SupabaseCalendarRepository.withGateway(gateway);
+
+    await expectLater(
+      repository.refreshGoogle(),
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          'Tasks import denied',
+        ),
+      ),
+    );
+  });
+
   test(
     'refreshGoogle deletes known Calendar tombstones and ignores unknown',
     () async {
