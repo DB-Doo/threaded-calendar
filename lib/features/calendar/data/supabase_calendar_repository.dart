@@ -682,6 +682,7 @@ final class SupabaseCalendarRepository implements CalendarRepository {
           ? null
           : SupabaseCalendarMapper.cardFromRow(existingRow);
       final start = _taskStart(item['dueDate'], existingCard, _clock().toUtc());
+      final end = _taskEnd(start, existingCard);
       importedThread ??= await _loadImportedGoogleThread(ownerId);
       final card = TimelineCard(
         id: existingCard?.id ?? _uuid.v4(),
@@ -690,7 +691,7 @@ final class SupabaseCalendarRepository implements CalendarRepository {
         notes: _optionalString(item['notes']),
         kind: TimelineCardKind.task,
         start: start,
-        end: existingCard?.end ?? start.add(const Duration(hours: 1)),
+        end: end,
         syncStatus: const SyncStatus.synced(),
         googleTaskListId: googleTaskListId,
         googleTaskId: googleTaskId,
@@ -959,6 +960,15 @@ final class SupabaseCalendarRepository implements CalendarRepository {
           DateTime.utc(fallback.year, fallback.month, fallback.day);
     }
     return DateTime.utc(parsed.year, parsed.month, parsed.day);
+  }
+
+  static DateTime _taskEnd(DateTime start, TimelineCard? existingCard) {
+    final existingDuration = existingCard?.end.difference(existingCard.start);
+    final duration =
+        existingDuration != null && existingDuration > Duration.zero
+        ? existingDuration
+        : const Duration(hours: 1);
+    return start.add(duration);
   }
 
   static DateTime? _dateTimeOrNull(Object? value) {

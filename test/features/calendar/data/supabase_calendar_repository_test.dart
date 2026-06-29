@@ -1116,6 +1116,14 @@ void main() {
         gateway.cards['task-existing']!['google_task_completed_at'],
         '2026-05-21T18:00:00.000Z',
       );
+      expect(
+        gateway.cards['task-existing']!['starts_at'],
+        '2026-05-21T00:00:00.000Z',
+      );
+      expect(
+        gateway.cards['task-existing']!['ends_at'],
+        '2026-05-21T01:00:00.000Z',
+      );
     },
   );
 
