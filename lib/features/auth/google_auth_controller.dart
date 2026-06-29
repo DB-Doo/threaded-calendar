@@ -1,0 +1,52 @@
+import 'google_auth_gateway.dart';
+
+enum GoogleConnectionState {
+  sampleMode,
+  signedOut,
+  connecting,
+  connected,
+  reconnectNeeded,
+}
+
+final class GoogleAuthController {
+  GoogleAuthController(this._gateway);
+
+  static const requiredScopes = <String>[
+    'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
+    'https://www.googleapis.com/auth/calendar.events.owned',
+    'https://www.googleapis.com/auth/tasks',
+  ];
+
+  final GoogleAuthGateway _gateway;
+
+  Future<void> connect({required String redirectTo}) async {
+    final url = await _gateway.googleOAuthUrl(
+      redirectTo: redirectTo,
+      scopes: requiredScopes.join(' '),
+      queryParams: const {'access_type': 'offline', 'prompt': 'consent'},
+    );
+    await _gateway.launch(url);
+  }
+
+  Future<GoogleConnectionState> handleCallback(Uri uri) async {
+    final session = await _gateway.sessionFromCallback(uri);
+    if (session == null) {
+      return GoogleConnectionState.signedOut;
+    }
+    final providerToken = session.providerToken;
+    final providerRefreshToken = session.providerRefreshToken;
+    if (providerToken == null ||
+        providerToken.trim().isEmpty ||
+        providerRefreshToken == null ||
+        providerRefreshToken.trim().isEmpty) {
+      return GoogleConnectionState.reconnectNeeded;
+    }
+    await _gateway.bootstrapGoogleTokens({
+      'providerToken': providerToken,
+      'providerRefreshToken': providerRefreshToken,
+      'expiresIn': session.expiresIn,
+      'requiredScopes': requiredScopes,
+    });
+    return GoogleConnectionState.connected;
+  }
+}

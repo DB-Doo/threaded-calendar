@@ -1,0 +1,83 @@
+import 'package:supabase/supabase.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+final class GoogleAuthSession {
+  const GoogleAuthSession({
+    required this.supabaseAccessToken,
+    required this.providerToken,
+    required this.providerRefreshToken,
+    required this.expiresIn,
+  });
+
+  final String supabaseAccessToken;
+  final String? providerToken;
+  final String? providerRefreshToken;
+  final int? expiresIn;
+}
+
+abstract interface class GoogleAuthGateway {
+  Future<Uri> googleOAuthUrl({
+    required String redirectTo,
+    required String scopes,
+    required Map<String, String> queryParams,
+  });
+
+  Future<void> launch(Uri url);
+
+  Future<GoogleAuthSession?> sessionFromCallback(Uri uri);
+
+  Future<void> bootstrapGoogleTokens(Map<String, Object?> body);
+}
+
+final class SupabaseGoogleAuthGateway implements GoogleAuthGateway {
+  SupabaseGoogleAuthGateway(this._client);
+
+  final SupabaseClient _client;
+
+  @override
+  Future<Uri> googleOAuthUrl({
+    required String redirectTo,
+    required String scopes,
+    required Map<String, String> queryParams,
+  }) async {
+    final response = await _client.auth.getOAuthSignInUrl(
+      provider: OAuthProvider.google,
+      redirectTo: redirectTo,
+      scopes: scopes,
+      queryParams: queryParams,
+    );
+    return Uri.parse(response.url);
+  }
+
+  @override
+  Future<void> launch(Uri url) async {
+    final launched = await launchUrl(
+      url,
+      mode: LaunchMode.platformDefault,
+      webOnlyWindowName: '_self',
+    );
+    if (!launched) {
+      throw StateError('Could not open Google sign-in URL.');
+    }
+  }
+
+  @override
+  Future<GoogleAuthSession?> sessionFromCallback(Uri uri) async {
+    if (!uri.hasQuery && uri.fragment.isEmpty) {
+      return null;
+    }
+    final response = await _client.auth.getSessionFromUrl(uri);
+    final session = response.session;
+    return GoogleAuthSession(
+      supabaseAccessToken: session.accessToken,
+      providerToken: session.providerToken,
+      providerRefreshToken: session.providerRefreshToken,
+      expiresIn: session.expiresIn,
+    );
+  }
+
+  @override
+  Future<void> bootstrapGoogleTokens(Map<String, Object?> body) async {
+    await _client.functions.invoke('google-token-bootstrap', body: body);
+  }
+}
