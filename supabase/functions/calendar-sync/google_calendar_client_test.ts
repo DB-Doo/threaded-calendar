@@ -280,6 +280,34 @@ Deno.test("update and delete require googleEventId", async () => {
   );
 });
 
+Deno.test("create and update require nonblank Google response event ids", async () => {
+  for (
+    const [operation, responseBody] of [
+      ["create missing id", { updated: "2026-05-19T10:01:00.000Z" }],
+      ["create blank id", { id: " ", updated: "2026-05-19T10:01:00.000Z" }],
+      ["update missing id", { updated: "2026-05-19T10:01:00.000Z" }],
+      ["update blank id", { id: " ", updated: "2026-05-19T10:01:00.000Z" }],
+    ] as const
+  ) {
+    const client = new GoogleCalendarRestClient({
+      accessTokenProvider: { accessTokenFor: async () => "access-token-1" },
+      fetch: async () => jsonResponse(responseBody),
+    });
+
+    await assertRejects(
+      () =>
+        operation.startsWith("create")
+          ? client.createEvent(card, { userId: "user-1" })
+          : client.updateEvent({
+            ...card,
+            googleEventId: "google-event-1",
+          }, { userId: "user-1" }),
+      Error,
+      "Google Calendar response missing event id",
+    );
+  }
+});
+
 Deno.test("Google API non-ok responses throw useful text", async () => {
   const client = new GoogleCalendarRestClient({
     accessTokenProvider: { accessTokenFor: async () => "access-token-1" },

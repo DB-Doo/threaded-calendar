@@ -238,8 +238,11 @@ function toGoogleEventBody(card: CalendarSyncCard): unknown {
 function writeResultFromResponse(
   body: GoogleWriteResponse,
 ): GoogleCalendarWriteResult {
+  if (typeof body.id !== "string" || !body.id.trim()) {
+    throw new Error("Google Calendar response missing event id");
+  }
   return {
-    id: body.id ?? "",
+    id: body.id,
     updated: body.updated ?? "",
   };
 }
