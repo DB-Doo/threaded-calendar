@@ -62,7 +62,9 @@ export async function handleTokenBootstrap(
     userId: context.userId,
     accessToken: request.providerToken.trim(),
     refreshToken: request.providerRefreshToken.trim(),
-    expiresAt: typeof request.expiresIn === "number"
+    expiresAt: typeof request.expiresIn === "number" &&
+        Number.isFinite(request.expiresIn) &&
+        request.expiresIn > 0
       ? nowSeconds() + request.expiresIn
       : null,
     scopes: requiredScopes,
