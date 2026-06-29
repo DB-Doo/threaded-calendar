@@ -56,6 +56,11 @@ final class SupabaseCalendarMapper {
   }
 
   static Map<String, dynamic> cardToRow(TimelineCard card, String ownerId) {
+    final googleTaskListId = _trimmedOrNull(card.googleTaskListId);
+    final googleTaskId = _trimmedOrNull(card.googleTaskId);
+    final hasGoogleTaskIdentity =
+        googleTaskListId != null && googleTaskId != null;
+
     return {
       'id': card.id,
       'owner_id': ownerId,
@@ -69,8 +74,8 @@ final class SupabaseCalendarMapper {
       'sync_message': _syncStatusMessage(card.syncStatus),
       'google_calendar_id': card.googleCalendarId,
       'google_event_id': card.googleEventId,
-      'google_task_list_id': _trimmedOrNull(card.googleTaskListId),
-      'google_task_id': _trimmedOrNull(card.googleTaskId),
+      'google_task_list_id': hasGoogleTaskIdentity ? googleTaskListId : null,
+      'google_task_id': hasGoogleTaskIdentity ? googleTaskId : null,
       'google_task_status': card.googleTaskStatus?.name,
       'google_task_completed_at': _dateTimeToRow(card.googleTaskCompletedAt),
       'archived_at': _dateTimeToRow(card.archivedAt),

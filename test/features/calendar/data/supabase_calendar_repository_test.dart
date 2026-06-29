@@ -285,8 +285,8 @@ void main() {
         start: DateTime.utc(2026, 5, 22, 9),
         end: DateTime.utc(2026, 5, 22, 10),
         syncStatus: const SyncStatus.synced(),
-        googleTaskListId: '@default',
-        googleTaskId: 'task-google-1',
+        googleTaskListId: ' @default ',
+        googleTaskId: ' task-google-1 ',
         googleTaskStatus: GoogleTaskStatus.completed,
         googleTaskCompletedAt: DateTime.utc(2026, 5, 22, 15),
       ),
@@ -330,9 +330,9 @@ void main() {
     );
 
     expect(listBlankRow['google_task_list_id'], isNull);
-    expect(listBlankRow['google_task_id'], 'task-google-1');
+    expect(listBlankRow['google_task_id'], isNull);
 
-    expect(taskBlankRow['google_task_list_id'], '@default');
+    expect(taskBlankRow['google_task_list_id'], isNull);
     expect(taskBlankRow['google_task_id'], isNull);
   });
 
@@ -376,32 +376,38 @@ void main() {
     expect(row['sync_message'], 'Google quota exceeded');
   });
 
-  test('Google task metadata migration uses trimmed identity checks', () {
-    final migration = File(
-      'supabase/migrations/0003_google_task_metadata.sql',
-    ).readAsStringSync();
+  test(
+    'Google task metadata migration uses whitespace-trimmed identity checks',
+    () {
+      final migration = File(
+        'supabase/migrations/0003_google_task_metadata.sql',
+      ).readAsStringSync();
+      const taskListIdentityExpression =
+          r"nullif(btrim(google_task_list_id, E' \t\n\r\f\x0b'), '')";
+      const taskIdentityExpression =
+          r"nullif(btrim(google_task_id, E' \t\n\r\f\x0b'), '')";
 
-    expect(
-      migration,
-      contains("nullif(btrim(google_task_list_id), '') is null"),
-    );
-    expect(migration, contains("nullif(btrim(google_task_id), '') is null"));
-    expect(
-      migration,
-      contains("nullif(btrim(google_task_list_id), '') is not null"),
-    );
-    expect(
-      migration,
-      contains("nullif(btrim(google_task_id), '') is not null"),
-    );
-    expect(
-      migration,
-      contains(
-        "nullif(btrim(google_task_list_id), ''),\n"
-        "  nullif(btrim(google_task_id), '')",
-      ),
-    );
-  });
+      expect(migration, contains('$taskListIdentityExpression is null'));
+      expect(migration, contains('$taskIdentityExpression is null'));
+      expect(migration, contains('$taskListIdentityExpression is not null'));
+      expect(migration, contains('$taskIdentityExpression is not null'));
+      expect(
+        migration,
+        contains(
+          'on public.timeline_cards (\n'
+          '  owner_id,\n'
+          '  $taskListIdentityExpression,\n'
+          '  $taskIdentityExpression\n'
+          ')',
+        ),
+      );
+      expect(
+        migration,
+        isNot(contains("nullif(btrim(google_task_list_id), '')")),
+      );
+      expect(migration, isNot(contains("nullif(btrim(google_task_id), '')")));
+    },
+  );
 
   test('thread row rejects malformed color', () {
     for (final color in ['#12345', '1234567', '#GGGGGG']) {
