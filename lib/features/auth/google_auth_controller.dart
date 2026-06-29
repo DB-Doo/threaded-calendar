@@ -61,10 +61,24 @@ final class GoogleAuthController {
       return GoogleConnectionState.failed;
     }
     return switch (result.status) {
-      GoogleAuthBootstrapStatus.ok => GoogleConnectionState.connected,
+      GoogleAuthBootstrapStatus.ok => await _restoreSupabaseSession(session),
       GoogleAuthBootstrapStatus.reconnectNeeded =>
         GoogleConnectionState.reconnectNeeded,
       GoogleAuthBootstrapStatus.failed => GoogleConnectionState.failed,
     };
+  }
+
+  Future<GoogleConnectionState> _restoreSupabaseSession(
+    GoogleAuthSession session,
+  ) async {
+    try {
+      await _gateway.restoreSupabaseSession(
+        accessToken: session.supabaseAccessToken,
+        refreshToken: session.supabaseRefreshToken,
+      );
+    } catch (_) {
+      return GoogleConnectionState.failed;
+    }
+    return GoogleConnectionState.connected;
   }
 }

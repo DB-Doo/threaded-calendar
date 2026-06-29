@@ -105,10 +105,51 @@ void main() {
     );
 
     expect(session?.supabaseAccessToken, 'supabase-jwt');
+    expect(session?.supabaseRefreshToken, 'supabase-refresh');
     expect(session?.providerToken, 'google-access');
     expect(session?.providerRefreshToken, 'google-refresh');
     expect(client.auth.currentSession, isNull);
   });
+
+  test(
+    'Supabase gateway restores a usable Supabase session without provider tokens',
+    () async {
+      final server = await _serveSupabaseAuthUser();
+      final client = SupabaseClient(
+        'http://127.0.0.1:${server.port}',
+        'anon-key',
+        authOptions: const AuthClientOptions(
+          authFlowType: AuthFlowType.implicit,
+        ),
+      );
+      final gateway = SupabaseGoogleAuthGateway(client);
+      final accessToken = _rawJwt({
+        'sub': 'user-1',
+        'exp': DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600,
+        'iat': DateTime.now().millisecondsSinceEpoch ~/ 1000,
+      });
+
+      final session = await gateway.sessionFromCallback(
+        Uri.parse(
+          'http://127.0.0.1:56691/'
+          '#access_token=$accessToken'
+          '&expires_in=3600'
+          '&refresh_token=supabase-refresh'
+          '&token_type=bearer'
+          '&provider_token=google-access'
+          '&provider_refresh_token=google-refresh',
+        ),
+      );
+      await gateway.restoreSupabaseSession(
+        accessToken: session!.supabaseAccessToken,
+        refreshToken: session.supabaseRefreshToken,
+      );
+
+      expect(client.auth.currentUser?.id, 'user-1');
+      expect(client.auth.currentSession?.providerToken, isNull);
+      expect(client.auth.currentSession?.providerRefreshToken, isNull);
+    },
+  );
 
   test(
     'Supabase gateway rejects PKCE code callbacks before Supabase parsing',
@@ -175,6 +216,7 @@ void main() {
       final gateway = _FakeGoogleAuthGateway()
         ..callbackSession = const GoogleAuthSession(
           supabaseAccessToken: 'supabase-jwt',
+          supabaseRefreshToken: 'supabase-refresh',
           providerToken: 'google-access',
           providerRefreshToken: 'google-refresh',
           expiresIn: 3600,
@@ -192,6 +234,8 @@ void main() {
         'providerRefreshToken': 'google-refresh',
         'requiredScopes': GoogleAuthController.requiredScopes,
       });
+      expect(gateway.restoreAccessTokens, ['supabase-jwt']);
+      expect(gateway.restoreRefreshTokens, ['supabase-refresh']);
     },
   );
 
@@ -201,6 +245,7 @@ void main() {
       final gateway = _FakeGoogleAuthGateway()
         ..callbackSession = const GoogleAuthSession(
           supabaseAccessToken: 'supabase-jwt',
+          supabaseRefreshToken: 'supabase-refresh',
           providerToken: 'google-access',
           providerRefreshToken: null,
           expiresIn: 3600,
@@ -213,6 +258,7 @@ void main() {
 
       expect(state, GoogleConnectionState.reconnectNeeded);
       expect(gateway.bootstrapBodies, isEmpty);
+      expect(gateway.restoreRefreshTokens, isEmpty);
     },
   );
 
@@ -223,6 +269,7 @@ void main() {
         final gateway = _FakeGoogleAuthGateway()
           ..callbackSession = GoogleAuthSession(
             supabaseAccessToken: 'supabase-jwt',
+            supabaseRefreshToken: 'supabase-refresh',
             providerToken: providerToken,
             providerRefreshToken: 'google-refresh',
             expiresIn: 3600,
@@ -235,6 +282,7 @@ void main() {
 
         expect(state, GoogleConnectionState.reconnectNeeded);
         expect(gateway.bootstrapBodies, isEmpty);
+        expect(gateway.restoreRefreshTokens, isEmpty);
       }
     },
   );
@@ -245,6 +293,7 @@ void main() {
       final gateway = _FakeGoogleAuthGateway()
         ..callbackSession = const GoogleAuthSession(
           supabaseAccessToken: 'supabase-jwt',
+          supabaseRefreshToken: 'supabase-refresh',
           providerToken: 'google-access',
           providerRefreshToken: '  ',
           expiresIn: 3600,
@@ -257,6 +306,7 @@ void main() {
 
       expect(state, GoogleConnectionState.reconnectNeeded);
       expect(gateway.bootstrapBodies, isEmpty);
+      expect(gateway.restoreRefreshTokens, isEmpty);
     },
   );
 
@@ -297,6 +347,7 @@ void main() {
       final gateway = _FakeGoogleAuthGateway()
         ..callbackSession = const GoogleAuthSession(
           supabaseAccessToken: 'supabase-jwt',
+          supabaseRefreshToken: 'supabase-refresh',
           providerToken: 'google-access',
           providerRefreshToken: 'google-refresh',
           expiresIn: 3600,
@@ -315,6 +366,7 @@ void main() {
         'providerRefreshToken': 'google-refresh',
         'requiredScopes': GoogleAuthController.requiredScopes,
       });
+      expect(gateway.restoreRefreshTokens, isEmpty);
     },
   );
 
@@ -324,6 +376,7 @@ void main() {
       final gateway = _FakeGoogleAuthGateway()
         ..callbackSession = const GoogleAuthSession(
           supabaseAccessToken: 'supabase-jwt',
+          supabaseRefreshToken: 'supabase-refresh',
           providerToken: 'google-access',
           providerRefreshToken: 'google-refresh',
           expiresIn: 3600,
@@ -342,6 +395,7 @@ void main() {
         'providerRefreshToken': 'google-refresh',
         'requiredScopes': GoogleAuthController.requiredScopes,
       });
+      expect(gateway.restoreRefreshTokens, isEmpty);
     },
   );
 
@@ -349,6 +403,7 @@ void main() {
     final gateway = _FakeGoogleAuthGateway()
       ..callbackSession = const GoogleAuthSession(
         supabaseAccessToken: 'supabase-jwt',
+        supabaseRefreshToken: 'supabase-refresh',
         providerToken: 'google-access',
         providerRefreshToken: 'google-refresh',
         expiresIn: 3600,
@@ -367,6 +422,28 @@ void main() {
       'providerRefreshToken': 'google-refresh',
       'requiredScopes': GoogleAuthController.requiredScopes,
     });
+    expect(gateway.restoreRefreshTokens, isEmpty);
+  });
+
+  test('callback reports failed when Supabase session restore fails', () async {
+    final gateway = _FakeGoogleAuthGateway()
+      ..callbackSession = const GoogleAuthSession(
+        supabaseAccessToken: 'supabase-jwt',
+        supabaseRefreshToken: 'supabase-refresh',
+        providerToken: 'google-access',
+        providerRefreshToken: 'google-refresh',
+        expiresIn: 3600,
+      )
+      ..restoreException = StateError('Restore failed');
+    final controller = GoogleAuthController(gateway);
+
+    final state = await controller.handleCallback(
+      Uri.parse('http://127.0.0.1:56691/#access_token=supabase-jwt'),
+    );
+
+    expect(state, GoogleConnectionState.failed);
+    expect(gateway.bootstrapAccessTokens.single, 'supabase-jwt');
+    expect(gateway.restoreRefreshTokens, ['supabase-refresh']);
   });
 
   test('callback reports signed out when callback parsing fails', () async {
@@ -434,6 +511,12 @@ final class _CallbackParsingProbeGateway implements GoogleAuthGateway {
   }
 
   @override
+  Future<void> restoreSupabaseSession({
+    required String accessToken,
+    required String refreshToken,
+  }) async {}
+
+  @override
   Future<GoogleAuthBootstrapResult> bootstrapGoogleTokens({
     required String supabaseAccessToken,
     required Map<String, Object?> body,
@@ -449,9 +532,12 @@ final class _FakeGoogleAuthGateway implements GoogleAuthGateway {
   final launchedUrls = <Uri>[];
   final bootstrapAccessTokens = <String>[];
   final bootstrapBodies = <Map<String, Object?>>[];
+  final restoreAccessTokens = <String>[];
+  final restoreRefreshTokens = <String>[];
   GoogleAuthSession? callbackSession;
   Object? callbackException;
   Object? bootstrapException;
+  Object? restoreException;
   GoogleAuthBootstrapResult bootstrapResult =
       const GoogleAuthBootstrapResult.ok();
 
@@ -481,6 +567,19 @@ final class _FakeGoogleAuthGateway implements GoogleAuthGateway {
       Error.throwWithStackTrace(exception, StackTrace.current);
     }
     return callbackSession;
+  }
+
+  @override
+  Future<void> restoreSupabaseSession({
+    required String accessToken,
+    required String refreshToken,
+  }) async {
+    restoreAccessTokens.add(accessToken);
+    restoreRefreshTokens.add(refreshToken);
+    final exception = restoreException;
+    if (exception != null) {
+      Error.throwWithStackTrace(exception, StackTrace.current);
+    }
   }
 
   @override
@@ -517,4 +616,12 @@ Future<HttpServer> _serveSupabaseAuthUser() async {
     }
   }());
   return server;
+}
+
+String _rawJwt(Map<String, Object?> payload) {
+  String encodePart(Map<String, Object?> value) {
+    return base64Url.encode(utf8.encode(jsonEncode(value))).replaceAll('=', '');
+  }
+
+  return '${encodePart({'alg': 'none', 'typ': 'JWT'})}.${encodePart(payload)}.';
 }

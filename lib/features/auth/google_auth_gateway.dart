@@ -4,12 +4,14 @@ import 'package:url_launcher/url_launcher.dart';
 final class GoogleAuthSession {
   const GoogleAuthSession({
     required this.supabaseAccessToken,
+    required this.supabaseRefreshToken,
     required this.providerToken,
     required this.providerRefreshToken,
     required this.expiresIn,
   });
 
   final String supabaseAccessToken;
+  final String supabaseRefreshToken;
   final String? providerToken;
   final String? providerRefreshToken;
   final int? expiresIn;
@@ -61,6 +63,11 @@ abstract interface class GoogleAuthGateway {
   Future<void> launch(Uri url);
 
   Future<GoogleAuthSession?> sessionFromCallback(Uri uri);
+
+  Future<void> restoreSupabaseSession({
+    required String accessToken,
+    required String refreshToken,
+  });
 
   Future<GoogleAuthBootstrapResult> bootstrapGoogleTokens({
     required String supabaseAccessToken,
@@ -135,8 +142,13 @@ final class SupabaseGoogleAuthGateway implements GoogleAuthGateway {
         storeSession: false,
       );
       final session = response.session;
+      final refreshToken = session.refreshToken;
+      if (refreshToken == null || refreshToken.trim().isEmpty) {
+        return null;
+      }
       return GoogleAuthSession(
         supabaseAccessToken: session.accessToken,
+        supabaseRefreshToken: refreshToken,
         providerToken: session.providerToken,
         providerRefreshToken: session.providerRefreshToken,
         expiresIn: session.expiresIn,
@@ -160,6 +172,14 @@ final class SupabaseGoogleAuthGateway implements GoogleAuthGateway {
     } on FormatException {
       return false;
     }
+  }
+
+  @override
+  Future<void> restoreSupabaseSession({
+    required String accessToken,
+    required String refreshToken,
+  }) async {
+    await _client.auth.setSession(refreshToken, accessToken: accessToken);
   }
 
   @override

@@ -396,11 +396,7 @@ final class SupabaseCalendarRepository implements CalendarRepository {
 
     final tasksData = await _gateway.invokeFunction(
       _tasksSyncFunctionName,
-      body: {
-        'operation': 'import',
-        'dueMin': _dateOnly(rangeStart),
-        'dueMax': _dateOnly(rangeEnd),
-      },
+      body: {'operation': 'import'},
     );
     await _importGoogleTasks(ownerId: ownerId, data: tasksData);
   }

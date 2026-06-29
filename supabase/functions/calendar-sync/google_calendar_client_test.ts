@@ -66,7 +66,7 @@ Deno.test("importEvents lists owned calendars, excludes non-owned calendars, and
 
       if (
         url ===
-          "https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&timeMin=2026-05-20T00%3A00%3A00.000Z&timeMax=2026-05-21T00%3A00%3A00.000Z"
+          "https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&showDeleted=true&timeMin=2026-05-20T00%3A00%3A00.000Z&timeMax=2026-05-21T00%3A00%3A00.000Z"
       ) {
         return jsonResponse({
           nextSyncToken: "sync-primary",
@@ -90,7 +90,7 @@ Deno.test("importEvents lists owned calendars, excludes non-owned calendars, and
 
       if (
         url ===
-          "https://www.googleapis.com/calendar/v3/calendars/owned%2Fslash/events?singleEvents=true&timeMin=2026-05-20T00%3A00%3A00.000Z&timeMax=2026-05-21T00%3A00%3A00.000Z"
+          "https://www.googleapis.com/calendar/v3/calendars/owned%2Fslash/events?singleEvents=true&showDeleted=true&timeMin=2026-05-20T00%3A00%3A00.000Z&timeMax=2026-05-21T00%3A00%3A00.000Z"
       ) {
         return jsonResponse({
           nextSyncToken: "sync-owned",
@@ -120,8 +120,8 @@ Deno.test("importEvents lists owned calendars, excludes non-owned calendars, and
     requests.map((request) => request.url),
     [
       "https://www.googleapis.com/calendar/v3/users/me/calendarList",
-      "https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&timeMin=2026-05-20T00%3A00%3A00.000Z&timeMax=2026-05-21T00%3A00%3A00.000Z",
-      "https://www.googleapis.com/calendar/v3/calendars/owned%2Fslash/events?singleEvents=true&timeMin=2026-05-20T00%3A00%3A00.000Z&timeMax=2026-05-21T00%3A00%3A00.000Z",
+      "https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&showDeleted=true&timeMin=2026-05-20T00%3A00%3A00.000Z&timeMax=2026-05-21T00%3A00%3A00.000Z",
+      "https://www.googleapis.com/calendar/v3/calendars/owned%2Fslash/events?singleEvents=true&showDeleted=true&timeMin=2026-05-20T00%3A00%3A00.000Z&timeMax=2026-05-21T00%3A00%3A00.000Z",
     ],
   );
   assertEquals(
@@ -184,7 +184,7 @@ Deno.test("importEvents sends only syncToken when importing one owned calendar i
   }, { userId: "user-1" });
 
   assertEquals(eventUrls, [
-    "https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&syncToken=sync-current",
+    "https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&showDeleted=true&syncToken=sync-current",
   ]);
   assertEquals(result.syncToken, "sync-next");
 });
@@ -205,7 +205,7 @@ Deno.test("importEvents maps cancelled Google events to tombstones", async () =>
       }
       if (
         url ===
-          "https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&syncToken=sync-current"
+          "https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&showDeleted=true&syncToken=sync-current"
       ) {
         return Promise.resolve(jsonResponse({
           items: [{
@@ -257,7 +257,7 @@ Deno.test("importEvents retries stale single-calendar syncToken as full ranged i
       eventUrls.push(url);
       if (
         url ===
-          "https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&syncToken=stale-sync-token"
+          "https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&showDeleted=true&syncToken=stale-sync-token"
       ) {
         return Promise.resolve(
           new Response("stale sync token", { status: 410 }),
@@ -265,7 +265,7 @@ Deno.test("importEvents retries stale single-calendar syncToken as full ranged i
       }
       if (
         url ===
-          "https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&timeMin=2026-05-20T00%3A00%3A00.000Z&timeMax=2026-05-21T00%3A00%3A00.000Z"
+          "https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&showDeleted=true&timeMin=2026-05-20T00%3A00%3A00.000Z&timeMax=2026-05-21T00%3A00%3A00.000Z"
       ) {
         return Promise.resolve(jsonResponse({
           items: [{
@@ -289,8 +289,8 @@ Deno.test("importEvents retries stale single-calendar syncToken as full ranged i
   }, { userId: "user-1" });
 
   assertEquals(eventUrls, [
-    "https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&syncToken=stale-sync-token",
-    "https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&timeMin=2026-05-20T00%3A00%3A00.000Z&timeMax=2026-05-21T00%3A00%3A00.000Z",
+    "https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&showDeleted=true&syncToken=stale-sync-token",
+    "https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&showDeleted=true&timeMin=2026-05-20T00%3A00%3A00.000Z&timeMax=2026-05-21T00%3A00%3A00.000Z",
   ]);
   assertEquals(result.syncToken, "fresh-sync-token");
   assertEquals(result.events.map((event) => event.googleEventId), [
@@ -573,7 +573,7 @@ Deno.test("importEvents follows calendar list and events pagination", async () =
       }
       if (
         url ===
-          "https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&timeMin=2026-05-20T00%3A00%3A00.000Z&timeMax=2026-05-21T00%3A00%3A00.000Z"
+          "https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&showDeleted=true&timeMin=2026-05-20T00%3A00%3A00.000Z&timeMax=2026-05-21T00%3A00%3A00.000Z"
       ) {
         return jsonResponse({
           items: [{
@@ -587,7 +587,7 @@ Deno.test("importEvents follows calendar list and events pagination", async () =
       }
       if (
         url ===
-          "https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&timeMin=2026-05-20T00%3A00%3A00.000Z&timeMax=2026-05-21T00%3A00%3A00.000Z&pageToken=primary-events-page-2"
+          "https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&showDeleted=true&timeMin=2026-05-20T00%3A00%3A00.000Z&timeMax=2026-05-21T00%3A00%3A00.000Z&pageToken=primary-events-page-2"
       ) {
         return jsonResponse({
           items: [{
@@ -601,7 +601,7 @@ Deno.test("importEvents follows calendar list and events pagination", async () =
       }
       if (
         url ===
-          "https://www.googleapis.com/calendar/v3/calendars/second/events?singleEvents=true&timeMin=2026-05-20T00%3A00%3A00.000Z&timeMax=2026-05-21T00%3A00%3A00.000Z"
+          "https://www.googleapis.com/calendar/v3/calendars/second/events?singleEvents=true&showDeleted=true&timeMin=2026-05-20T00%3A00%3A00.000Z&timeMax=2026-05-21T00%3A00%3A00.000Z"
       ) {
         return jsonResponse({
           items: [{
@@ -627,9 +627,9 @@ Deno.test("importEvents follows calendar list and events pagination", async () =
   assertEquals(requests, [
     "https://www.googleapis.com/calendar/v3/users/me/calendarList",
     "https://www.googleapis.com/calendar/v3/users/me/calendarList?pageToken=calendar-page-2",
-    "https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&timeMin=2026-05-20T00%3A00%3A00.000Z&timeMax=2026-05-21T00%3A00%3A00.000Z",
-    "https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&timeMin=2026-05-20T00%3A00%3A00.000Z&timeMax=2026-05-21T00%3A00%3A00.000Z&pageToken=primary-events-page-2",
-    "https://www.googleapis.com/calendar/v3/calendars/second/events?singleEvents=true&timeMin=2026-05-20T00%3A00%3A00.000Z&timeMax=2026-05-21T00%3A00%3A00.000Z",
+    "https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&showDeleted=true&timeMin=2026-05-20T00%3A00%3A00.000Z&timeMax=2026-05-21T00%3A00%3A00.000Z",
+    "https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&showDeleted=true&timeMin=2026-05-20T00%3A00%3A00.000Z&timeMax=2026-05-21T00%3A00%3A00.000Z&pageToken=primary-events-page-2",
+    "https://www.googleapis.com/calendar/v3/calendars/second/events?singleEvents=true&showDeleted=true&timeMin=2026-05-20T00%3A00%3A00.000Z&timeMax=2026-05-21T00%3A00%3A00.000Z",
   ]);
   assertEquals(
     result.events.map((event) => event.googleEventId),

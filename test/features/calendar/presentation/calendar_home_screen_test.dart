@@ -463,6 +463,7 @@ final class _FakeGoogleAuthGateway implements GoogleAuthGateway {
   _FakeGoogleAuthGateway.connected()
     : callbackSession = const GoogleAuthSession(
         supabaseAccessToken: 'supabase-jwt',
+        supabaseRefreshToken: 'supabase-refresh',
         providerToken: 'provider-token',
         providerRefreshToken: 'provider-refresh-token',
         expiresIn: 3600,
@@ -499,6 +500,12 @@ final class _FakeGoogleAuthGateway implements GoogleAuthGateway {
   Future<GoogleAuthSession?> sessionFromCallback(Uri uri) async {
     return callbackSession;
   }
+
+  @override
+  Future<void> restoreSupabaseSession({
+    required String accessToken,
+    required String refreshToken,
+  }) async {}
 }
 
 final class _DelayedConnectedGoogleAuthGateway implements GoogleAuthGateway {
@@ -535,11 +542,18 @@ final class _DelayedConnectedGoogleAuthGateway implements GoogleAuthGateway {
     callbackResolved = true;
     return const GoogleAuthSession(
       supabaseAccessToken: 'supabase-jwt',
+      supabaseRefreshToken: 'supabase-refresh',
       providerToken: 'provider-token',
       providerRefreshToken: 'provider-refresh-token',
       expiresIn: 3600,
     );
   }
+
+  @override
+  Future<void> restoreSupabaseSession({
+    required String accessToken,
+    required String refreshToken,
+  }) async {}
 }
 
 mixin _UnsupportedArchiveOperations implements CalendarRepository {

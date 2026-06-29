@@ -390,6 +390,7 @@ function eventsImportUrl(options: {
     }/events`,
   );
   url.searchParams.set("singleEvents", "true");
+  url.searchParams.set("showDeleted", "true");
   if (options.includeSyncToken) {
     url.searchParams.set("syncToken", options.request.syncToken!.trim());
   } else {

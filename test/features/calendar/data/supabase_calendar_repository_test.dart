@@ -1044,6 +1044,7 @@ void main() {
         'import',
         'import',
       ]);
+      expect(gateway.syncBodies.last, {'operation': 'import'});
       expect(gateway.importedGoogleThreadUpserts, 2);
       expect(gateway.threads.keys, contains(gateway.importedGoogleThreadId));
       final importedCards = gateway.cards.values.where(
