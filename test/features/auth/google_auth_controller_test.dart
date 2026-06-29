@@ -49,6 +49,36 @@ void main() {
   );
 
   test(
+    'Supabase gateway factory builds Google OAuth URL without PKCE storage',
+    () async {
+      final gateway = SupabaseGoogleAuthGateway.fromConfig(
+        supabaseUrl: 'https://project.supabase.co',
+        supabaseAnonKey: 'anon-key',
+      );
+
+      final url = await gateway.googleOAuthUrl(
+        redirectTo: 'http://127.0.0.1:56691/',
+        scopes: GoogleAuthController.requiredScopes.join(' '),
+        queryParams: const {'access_type': 'offline', 'prompt': 'consent'},
+      );
+
+      expect(url.origin, 'https://project.supabase.co');
+      expect(url.path, '/auth/v1/authorize');
+      expect(url.queryParameters['provider'], 'google');
+      expect(url.queryParameters['redirect_to'], 'http://127.0.0.1:56691/');
+      expect(
+        url.queryParameters['scopes'],
+        GoogleAuthController.requiredScopes.join(' '),
+      );
+      expect(url.queryParameters['access_type'], 'offline');
+      expect(url.queryParameters['prompt'], 'consent');
+      expect(url.queryParameters, isNot(contains('flow_type')));
+      expect(url.queryParameters, isNot(contains('code_challenge')));
+      expect(url.queryParameters, isNot(contains('code_challenge_method')));
+    },
+  );
+
+  test(
     'callback sends transient provider tokens to bootstrap function',
     () async {
       final gateway = _FakeGoogleAuthGateway()

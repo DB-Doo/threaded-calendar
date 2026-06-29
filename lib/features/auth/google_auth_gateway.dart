@@ -70,6 +70,27 @@ abstract interface class GoogleAuthGateway {
 final class SupabaseGoogleAuthGateway implements GoogleAuthGateway {
   SupabaseGoogleAuthGateway(this._client);
 
+  SupabaseGoogleAuthGateway.fromConfig({
+    required String supabaseUrl,
+    required String supabaseAnonKey,
+  }) : this(
+         createClient(
+           supabaseUrl: supabaseUrl,
+           supabaseAnonKey: supabaseAnonKey,
+         ),
+       );
+
+  static SupabaseClient createClient({
+    required String supabaseUrl,
+    required String supabaseAnonKey,
+  }) {
+    return SupabaseClient(
+      supabaseUrl,
+      supabaseAnonKey,
+      authOptions: const AuthClientOptions(authFlowType: AuthFlowType.implicit),
+    );
+  }
+
   final SupabaseClient _client;
 
   @override
