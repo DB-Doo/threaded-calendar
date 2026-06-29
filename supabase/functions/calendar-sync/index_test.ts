@@ -1,7 +1,10 @@
+// deno-lint-ignore-file require-await
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { handleCalendarSync, handleCalendarSyncHttpRequest } from "./index.ts";
 import type { GoogleCalendarClient } from "./google_calendar_client.ts";
 import type {
+  CalendarImportedEvent,
+  CalendarImportRequest,
   CalendarSyncCard,
   CalendarSyncContext,
   CalendarSyncRequest,
@@ -46,6 +49,10 @@ function recordingGoogleClient(calls: string[]): GoogleCalendarClient {
     deleteEvent: async () => {
       calls.push("delete");
     },
+    importEvents: async () => {
+      calls.push("import");
+      return { events: [] };
+    },
   };
 }
 
@@ -67,6 +74,7 @@ Deno.test("create writes to Google and returns event mapping", async () => {
       },
       updateEvent: async () => ({ id: "unused", updated: "unused" }),
       deleteEvent: async () => undefined,
+      importEvents: async () => ({ events: [] }),
     },
     syncContext,
   );
@@ -98,6 +106,7 @@ Deno.test("update writes to Google and returns event mapping", async () => {
         };
       },
       deleteEvent: async () => undefined,
+      importEvents: async () => ({ events: [] }),
     },
     syncContext,
   );
@@ -125,6 +134,7 @@ Deno.test("delete calls Google and returns the existing google event id", async 
       deleteEvent: async (deletedCard) => {
         deleteCalls.push(deletedCard);
       },
+      importEvents: async () => ({ events: [] }),
     },
     syncContext,
   );
@@ -154,6 +164,7 @@ Deno.test("passes authenticated user context to Google client", async () => {
       },
       updateEvent: async () => ({ id: "unused", updated: "unused" }),
       deleteEvent: async () => undefined,
+      importEvents: async () => ({ events: [] }),
     },
     syncContext,
   );
@@ -300,6 +311,7 @@ Deno.test("thrown Error returns ok false with the message", async () => {
       },
       updateEvent: async () => ({ id: "unused", updated: "unused" }),
       deleteEvent: async () => undefined,
+      importEvents: async () => ({ events: [] }),
     },
     syncContext,
   );
@@ -322,6 +334,7 @@ Deno.test("thrown non-Error returns ok false with Calendar sync failed", async (
       },
       updateEvent: async () => ({ id: "unused", updated: "unused" }),
       deleteEvent: async () => undefined,
+      importEvents: async () => ({ events: [] }),
     },
     syncContext,
   );
@@ -329,6 +342,100 @@ Deno.test("thrown non-Error returns ok false with Calendar sync failed", async (
   assertEquals(response, {
     ok: false,
     errorMessage: "Calendar sync failed",
+  });
+});
+
+Deno.test("import returns Google Calendar events for date range", async () => {
+  const importCalls: CalendarImportRequest[] = [];
+  const contexts: CalendarSyncContext[] = [];
+  const importedEvents: CalendarImportedEvent[] = [
+    {
+      googleCalendarId: "primary",
+      googleEventId: "google-event-1",
+      title: "Imported planning",
+      notes: "Bring notes",
+      startsAt: "2026-05-20T15:00:00.000Z",
+      endsAt: "2026-05-20T16:00:00.000Z",
+      updated: "2026-05-19T18:00:00.000Z",
+    },
+  ];
+
+  const response = await handleCalendarSync(
+    {
+      operation: "import",
+      startsAt: "2026-05-20T00:00:00.000Z",
+      endsAt: "2026-05-21T00:00:00.000Z",
+      syncToken: "sync-token-1",
+    },
+    {
+      createEvent: async () => ({ id: "unused", updated: "unused" }),
+      updateEvent: async () => ({ id: "unused", updated: "unused" }),
+      deleteEvent: async () => undefined,
+      importEvents: async (request, context) => {
+        importCalls.push(request);
+        contexts.push(context);
+        return {
+          events: importedEvents,
+          syncToken: "sync-token-2",
+          contextUserId: "user-1",
+        };
+      },
+    },
+    syncContext,
+  );
+
+  assertEquals(importCalls, [{
+    operation: "import",
+    startsAt: "2026-05-20T00:00:00.000Z",
+    endsAt: "2026-05-21T00:00:00.000Z",
+    syncToken: "sync-token-1",
+  }]);
+  assertEquals(contexts, [syncContext]);
+  assertEquals(response, {
+    ok: true,
+    events: importedEvents,
+    syncToken: "sync-token-2",
+    contextUserId: "user-1",
+  });
+});
+
+Deno.test("invalid import startsAt returns controlled error and does not call Google", async () => {
+  const calls: string[] = [];
+
+  const response = await handleCalendarSync(
+    {
+      operation: "import",
+      startsAt: "not-a-date",
+      endsAt: "2026-05-21T00:00:00.000Z",
+    },
+    recordingGoogleClient(calls),
+    syncContext,
+  );
+
+  assertEquals(calls, []);
+  assertEquals(response, {
+    ok: false,
+    errorMessage: "startsAt must be a valid timestamp",
+  });
+});
+
+Deno.test("invalid import endsAt returns controlled error and does not call Google", async () => {
+  const calls: string[] = [];
+
+  const response = await handleCalendarSync(
+    {
+      operation: "import",
+      startsAt: "2026-05-20T00:00:00.000Z",
+      endsAt: "not-a-date",
+    },
+    recordingGoogleClient(calls),
+    syncContext,
+  );
+
+  assertEquals(calls, []);
+  assertEquals(response, {
+    ok: false,
+    errorMessage: "endsAt must be a valid timestamp",
   });
 });
 
@@ -437,6 +544,7 @@ Deno.test("http handler invokes the sync contract", async () => {
       },
       updateEvent: async () => ({ id: "unused", updated: "unused" }),
       deleteEvent: async () => undefined,
+      importEvents: async () => ({ events: [] }),
     },
   );
 
@@ -449,18 +557,76 @@ Deno.test("http handler invokes the sync contract", async () => {
   });
 });
 
-Deno.test("http handler default client reports missing Google binding", async () => {
+Deno.test("http handler can invoke import with an injected client", async () => {
+  const importCalls: CalendarImportRequest[] = [];
+  const response = await handleCalendarSyncHttpRequest(
+    new Request("http://localhost/calendar-sync", {
+      method: "POST",
+      headers: {
+        authorization: supabaseVerifiedAuthorizationHeader("user-http"),
+      },
+      body: JSON.stringify({
+        operation: "import",
+        startsAt: "2026-05-20T00:00:00.000Z",
+        endsAt: "2026-05-21T00:00:00.000Z",
+      }),
+    }),
+    {
+      createEvent: async () => ({ id: "unused", updated: "unused" }),
+      updateEvent: async () => ({ id: "unused", updated: "unused" }),
+      deleteEvent: async () => undefined,
+      importEvents: async (request) => {
+        importCalls.push(request);
+        return {
+          events: [{
+            googleCalendarId: "primary",
+            googleEventId: "google-event-1",
+            title: "Imported planning",
+            startsAt: "2026-05-20T15:00:00.000Z",
+            endsAt: "2026-05-20T16:00:00.000Z",
+          }],
+          contextUserId: "user-http",
+        };
+      },
+    },
+  );
+
+  assertEquals(response.status, 200);
+  assertEquals(importCalls, [{
+    operation: "import",
+    startsAt: "2026-05-20T00:00:00.000Z",
+    endsAt: "2026-05-21T00:00:00.000Z",
+  }]);
+  assertEquals(await response.json(), {
+    ok: true,
+    events: [{
+      googleCalendarId: "primary",
+      googleEventId: "google-event-1",
+      title: "Imported planning",
+      startsAt: "2026-05-20T15:00:00.000Z",
+      endsAt: "2026-05-20T16:00:00.000Z",
+    }],
+    contextUserId: "user-http",
+  });
+});
+
+Deno.test("http handler default client returns controlled reconnect error", async () => {
   const response = await handleCalendarSyncHttpRequest(
     new Request("http://localhost/calendar-sync", {
       method: "POST",
       headers: { authorization: supabaseVerifiedAuthorizationHeader() },
-      body: JSON.stringify({ operation: "create", card: baseCard }),
+      body: JSON.stringify({
+        operation: "import",
+        startsAt: "2026-05-20T00:00:00.000Z",
+        endsAt: "2026-05-21T00:00:00.000Z",
+      }),
     }),
   );
 
   assertEquals(response.status, 200);
   assertEquals(await response.json(), {
     ok: false,
-    errorMessage: "Google Calendar client binding is missing",
+    errorMessage:
+      "Google Calendar connection unavailable; reconnect Google Calendar",
   });
 });

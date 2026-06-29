@@ -1,0 +1,297 @@
+// deno-lint-ignore-file require-await
+import {
+  assertEquals,
+  assertRejects,
+  assertStringIncludes,
+} from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { GoogleCalendarRestClient } from "./google_calendar_client.ts";
+import type { CalendarSyncCard } from "./types.ts";
+
+type RecordedRequest = {
+  url: string;
+  method: string;
+  authorization: string | null;
+  body: unknown;
+};
+
+function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
+  return new Response(JSON.stringify(body), {
+    status: init.status ?? 200,
+    headers: { "content-type": "application/json", ...init.headers },
+  });
+}
+
+function parseBody(init?: RequestInit): unknown {
+  return typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+}
+
+const card: CalendarSyncCard = {
+  id: "card-1",
+  threadId: "thread-1",
+  title: "Supplier quote",
+  startsAt: "2026-05-19T10:00:00.000Z",
+  endsAt: "2026-05-19T11:00:00.000Z",
+  googleCalendarId: "calendar/with spaces",
+};
+
+Deno.test("importEvents lists owned calendars, excludes non-owned calendars, and preserves event source ids", async () => {
+  const requests: RecordedRequest[] = [];
+  const client = new GoogleCalendarRestClient({
+    accessTokenProvider: {
+      accessTokenFor: async (userId) => {
+        assertEquals(userId, "user-1");
+        return "access-token-1";
+      },
+    },
+    fetch: async (input, init) => {
+      const url = String(input);
+      requests.push({
+        url,
+        method: init?.method ?? "GET",
+        authorization: new Headers(init?.headers).get("authorization"),
+        body: parseBody(init),
+      });
+
+      if (
+        url === "https://www.googleapis.com/calendar/v3/users/me/calendarList"
+      ) {
+        return jsonResponse({
+          items: [
+            { id: "primary", accessRole: "owner" },
+            { id: "team@example.com", accessRole: "reader" },
+            { id: "owned/slash", accessRole: "owner" },
+          ],
+        });
+      }
+
+      if (
+        url ===
+          "https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&timeMin=2026-05-20T00%3A00%3A00.000Z&timeMax=2026-05-21T00%3A00%3A00.000Z"
+      ) {
+        return jsonResponse({
+          nextSyncToken: "sync-primary",
+          items: [
+            {
+              id: "event-1",
+              summary: "Planning",
+              description: "Bring notes",
+              start: { dateTime: "2026-05-20T15:00:00-05:00" },
+              end: { dateTime: "2026-05-20T16:00:00-05:00" },
+              updated: "2026-05-19T18:00:00.000Z",
+            },
+            {
+              id: "event-2",
+              start: { date: "2026-05-20" },
+              end: { date: "2026-05-22" },
+            },
+          ],
+        });
+      }
+
+      if (
+        url ===
+          "https://www.googleapis.com/calendar/v3/calendars/owned%2Fslash/events?singleEvents=true&timeMin=2026-05-20T00%3A00%3A00.000Z&timeMax=2026-05-21T00%3A00%3A00.000Z"
+      ) {
+        return jsonResponse({
+          nextSyncToken: "sync-owned",
+          items: [
+            {
+              id: "event-3",
+              summary: "",
+              start: { dateTime: "2026-05-20T17:00:00.000Z" },
+              end: { dateTime: "2026-05-20T18:00:00.000Z" },
+            },
+          ],
+        });
+      }
+
+      throw new Error(`Unexpected request: ${url}`);
+    },
+  });
+
+  const result = await client.importEvents({
+    operation: "import",
+    startsAt: "2026-05-20T00:00:00.000Z",
+    endsAt: "2026-05-21T00:00:00.000Z",
+    syncToken: "ignored-with-multiple-calendars",
+  }, { userId: "user-1" });
+
+  assertEquals(
+    requests.map((request) => request.url),
+    [
+      "https://www.googleapis.com/calendar/v3/users/me/calendarList",
+      "https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&timeMin=2026-05-20T00%3A00%3A00.000Z&timeMax=2026-05-21T00%3A00%3A00.000Z",
+      "https://www.googleapis.com/calendar/v3/calendars/owned%2Fslash/events?singleEvents=true&timeMin=2026-05-20T00%3A00%3A00.000Z&timeMax=2026-05-21T00%3A00%3A00.000Z",
+    ],
+  );
+  assertEquals(
+    requests.map((request) => request.authorization),
+    ["Bearer access-token-1", "Bearer access-token-1", "Bearer access-token-1"],
+  );
+  assertEquals(result, {
+    events: [
+      {
+        googleCalendarId: "primary",
+        googleEventId: "event-1",
+        title: "Planning",
+        notes: "Bring notes",
+        startsAt: "2026-05-20T15:00:00-05:00",
+        endsAt: "2026-05-20T16:00:00-05:00",
+        updated: "2026-05-19T18:00:00.000Z",
+      },
+      {
+        googleCalendarId: "primary",
+        googleEventId: "event-2",
+        title: "Untitled event",
+        startsAt: "2026-05-20T00:00:00.000Z",
+        endsAt: "2026-05-21T23:59:59.000Z",
+      },
+      {
+        googleCalendarId: "owned/slash",
+        googleEventId: "event-3",
+        title: "Untitled event",
+        startsAt: "2026-05-20T17:00:00.000Z",
+        endsAt: "2026-05-20T18:00:00.000Z",
+      },
+    ],
+    syncToken: "sync-owned",
+    contextUserId: "user-1",
+  });
+});
+
+Deno.test("importEvents includes syncToken only when importing one owned calendar", async () => {
+  const eventUrls: string[] = [];
+  const client = new GoogleCalendarRestClient({
+    accessTokenProvider: { accessTokenFor: async () => "access-token-1" },
+    fetch: async (input) => {
+      const url = String(input);
+      if (
+        url === "https://www.googleapis.com/calendar/v3/users/me/calendarList"
+      ) {
+        return jsonResponse({
+          items: [{ id: "primary", accessRole: "owner" }],
+        });
+      }
+      eventUrls.push(url);
+      return jsonResponse({ items: [], nextSyncToken: "sync-next" });
+    },
+  });
+
+  await client.importEvents({
+    operation: "import",
+    startsAt: "2026-05-20T00:00:00.000Z",
+    endsAt: "2026-05-21T00:00:00.000Z",
+    syncToken: "sync-current",
+  }, { userId: "user-1" });
+
+  assertEquals(eventUrls, [
+    "https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&timeMin=2026-05-20T00%3A00%3A00.000Z&timeMax=2026-05-21T00%3A00%3A00.000Z&syncToken=sync-current",
+  ]);
+});
+
+Deno.test("create update and delete use Google Calendar HTTP contract", async () => {
+  const requests: RecordedRequest[] = [];
+  const client = new GoogleCalendarRestClient({
+    accessTokenProvider: { accessTokenFor: async () => "access-token-1" },
+    fetch: async (input, init) => {
+      requests.push({
+        url: String(input),
+        method: init?.method ?? "GET",
+        authorization: new Headers(init?.headers).get("authorization"),
+        body: parseBody(init),
+      });
+
+      if (init?.method === "DELETE") {
+        return new Response(null, { status: 204 });
+      }
+      return jsonResponse({
+        id: init?.method === "POST" ? "created-event" : "updated-event",
+        updated: "2026-05-19T10:01:00.000Z",
+      });
+    },
+  });
+
+  const createResult = await client.createEvent(card, { userId: "user-1" });
+  const updateResult = await client.updateEvent({
+    ...card,
+    googleEventId: "event/with spaces",
+  }, { userId: "user-1" });
+  await client.deleteEvent({
+    ...card,
+    googleEventId: "event/with spaces",
+  }, { userId: "user-1" });
+
+  assertEquals(createResult, {
+    id: "created-event",
+    updated: "2026-05-19T10:01:00.000Z",
+  });
+  assertEquals(updateResult, {
+    id: "updated-event",
+    updated: "2026-05-19T10:01:00.000Z",
+  });
+  assertEquals(requests, [
+    {
+      url:
+        "https://www.googleapis.com/calendar/v3/calendars/calendar%2Fwith%20spaces/events",
+      method: "POST",
+      authorization: "Bearer access-token-1",
+      body: {
+        summary: "Supplier quote",
+        start: { dateTime: "2026-05-19T10:00:00.000Z" },
+        end: { dateTime: "2026-05-19T11:00:00.000Z" },
+      },
+    },
+    {
+      url:
+        "https://www.googleapis.com/calendar/v3/calendars/calendar%2Fwith%20spaces/events/event%2Fwith%20spaces",
+      method: "PUT",
+      authorization: "Bearer access-token-1",
+      body: {
+        summary: "Supplier quote",
+        start: { dateTime: "2026-05-19T10:00:00.000Z" },
+        end: { dateTime: "2026-05-19T11:00:00.000Z" },
+      },
+    },
+    {
+      url:
+        "https://www.googleapis.com/calendar/v3/calendars/calendar%2Fwith%20spaces/events/event%2Fwith%20spaces",
+      method: "DELETE",
+      authorization: "Bearer access-token-1",
+      body: undefined,
+    },
+  ]);
+});
+
+Deno.test("update and delete require googleEventId", async () => {
+  const client = new GoogleCalendarRestClient({
+    accessTokenProvider: { accessTokenFor: async () => "access-token-1" },
+    fetch: async () => jsonResponse({}),
+  });
+
+  await assertRejects(
+    () => client.updateEvent(card, { userId: "user-1" }),
+    Error,
+    "googleEventId is required for update",
+  );
+  await assertRejects(
+    () => client.deleteEvent(card, { userId: "user-1" }),
+    Error,
+    "googleEventId is required for delete",
+  );
+});
+
+Deno.test("Google API non-ok responses throw useful text", async () => {
+  const client = new GoogleCalendarRestClient({
+    accessTokenProvider: { accessTokenFor: async () => "access-token-1" },
+    fetch: async () => new Response("quota denied", { status: 403 }),
+  });
+
+  const error = await assertRejects(
+    () => client.createEvent(card, { userId: "user-1" }),
+    Error,
+  );
+  assertStringIncludes(
+    error.message,
+    "Google Calendar API create failed (403): quota denied",
+  );
+});

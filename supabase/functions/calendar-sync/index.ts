@@ -1,4 +1,13 @@
-import type { GoogleCalendarClient } from "./google_calendar_client.ts";
+import {
+  type GoogleCalendarClient,
+  GoogleCalendarRestClient,
+} from "./google_calendar_client.ts";
+import {
+  contextFromAuthorization,
+  corsHeaders,
+  jsonResponse,
+} from "../_shared/auth.ts";
+import { supabaseGoogleTokenStore } from "../_shared/google_tokens.ts";
 import type { CalendarSyncCard } from "./types.ts";
 import type {
   CalendarSyncContext,
@@ -6,12 +15,8 @@ import type {
   CalendarSyncResponse,
 } from "./types.ts";
 
-const corsHeaders = {
-  "access-control-allow-origin": "*",
-  "access-control-allow-headers":
-    "authorization, x-client-info, apikey, content-type",
-  "access-control-allow-methods": "POST, OPTIONS",
-};
+const googleReconnectError =
+  "Google Calendar connection unavailable; reconnect Google Calendar";
 
 export async function handleCalendarSync(
   request: CalendarSyncRequest,
@@ -25,6 +30,15 @@ export async function handleCalendarSync(
     }
 
     switch (request.operation) {
+      case "import": {
+        const result = await google.importEvents(request, context);
+        return {
+          ok: true,
+          events: result.events,
+          syncToken: result.syncToken,
+          contextUserId: result.contextUserId,
+        };
+      }
       case "create": {
         const result = await google.createEvent(request.card, context);
         return { ok: true, googleEventId: result.id, updated: result.updated };
@@ -67,7 +81,7 @@ export async function handleCalendarSync(
 
 export async function handleCalendarSyncHttpRequest(
   request: Request,
-  google: GoogleCalendarClient = missingGoogleCalendarClient,
+  google: GoogleCalendarClient = defaultGoogleCalendarClient,
 ): Promise<Response> {
   if (request.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders });
@@ -105,9 +119,26 @@ function validateRequest(request: CalendarSyncRequest): string | null {
   if (
     request.operation !== "create" &&
     request.operation !== "update" &&
-    request.operation !== "delete"
+    request.operation !== "delete" &&
+    request.operation !== "import"
   ) {
     return "Unsupported calendar operation";
+  }
+
+  if (request.operation === "import") {
+    if (
+      typeof request.startsAt !== "string" ||
+      Number.isNaN(Date.parse(request.startsAt))
+    ) {
+      return "startsAt must be a valid timestamp";
+    }
+    if (
+      typeof request.endsAt !== "string" ||
+      Number.isNaN(Date.parse(request.endsAt))
+    ) {
+      return "endsAt must be a valid timestamp";
+    }
+    return null;
   }
 
   if (!isCalendarSyncCard(request.card)) {
@@ -154,50 +185,26 @@ function isCalendarSyncCard(value: unknown): value is CalendarSyncCard {
     (card.googleEventId == null || typeof card.googleEventId === "string");
 }
 
-const missingGoogleCalendarClient: GoogleCalendarClient = {
-  createEvent: () => missingGoogleBinding(),
-  updateEvent: () => missingGoogleBinding(),
-  deleteEvent: () => missingGoogleBinding(),
-};
+const defaultGoogleCalendarClient: GoogleCalendarClient =
+  new GoogleCalendarRestClient({
+    accessTokenProvider: {
+      async accessTokenFor(userId) {
+        let tokenStore: ReturnType<typeof supabaseGoogleTokenStore>;
+        try {
+          tokenStore = supabaseGoogleTokenStore();
+        } catch (_) {
+          throw new Error(googleReconnectError);
+        }
 
-function missingGoogleBinding(): never {
-  throw new Error("Google Calendar client binding is missing");
-}
+        const tokenSet = await tokenStore.load(userId);
+        if (tokenSet?.accessToken?.trim()) {
+          return tokenSet.accessToken;
+        }
 
-function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
-  return Response.json(body, {
-    ...init,
-    headers: { ...corsHeaders, ...init.headers },
+        throw new Error(googleReconnectError);
+      },
+    },
   });
-}
-
-function contextFromAuthorization(
-  authorization: string | null,
-): CalendarSyncContext | null {
-  if (authorization == null || !authorization.startsWith("Bearer ")) {
-    return null;
-  }
-
-  const token = authorization.substring("Bearer ".length);
-  const parts = token.split(".");
-  if (parts.length !== 3) {
-    return null;
-  }
-
-  try {
-    const payload = JSON.parse(base64UrlDecode(parts[1])) as { sub?: unknown };
-    return typeof payload.sub === "string" && payload.sub.trim().length > 0
-      ? { userId: payload.sub.trim() }
-      : null;
-  } catch (_) {
-    return null;
-  }
-}
-
-function base64UrlDecode(value: string): string {
-  const padded = value.padEnd(value.length + (4 - value.length % 4) % 4, "=");
-  return atob(padded.replaceAll("-", "+").replaceAll("_", "/"));
-}
 
 if (import.meta.main) {
   Deno.serve((request) => handleCalendarSyncHttpRequest(request));
