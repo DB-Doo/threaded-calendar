@@ -61,6 +61,7 @@ type GoogleEventDate = {
 
 type GoogleEvent = {
   id?: string;
+  status?: string;
   summary?: string;
   description?: string;
   start?: GoogleEventDate;
@@ -222,18 +223,8 @@ export class GoogleCalendarRestClient implements GoogleCalendarClient {
       includeSyncToken: boolean;
     },
   ): Promise<{ events: CalendarImportedEvent[]; syncToken?: string }> {
-    const url = new URL(
-      `${googleCalendarBaseUrl}/calendars/${
-        encodeURIComponent(options.calendarId)
-      }/events`,
-    );
-    url.searchParams.set("singleEvents", "true");
-    if (options.includeSyncToken) {
-      url.searchParams.set("syncToken", options.request.syncToken!.trim());
-    } else {
-      url.searchParams.set("timeMin", options.request.startsAt);
-      url.searchParams.set("timeMax", options.request.endsAt);
-    }
+    let url = eventsImportUrl(options);
+    let usingSyncToken = options.includeSyncToken;
 
     const events: CalendarImportedEvent[] = [];
     let syncToken: string | undefined;
@@ -244,7 +235,15 @@ export class GoogleCalendarRestClient implements GoogleCalendarClient {
         url.toString(),
         { method: "GET" },
         "event import",
+        usingSyncToken ? { acceptedStatuses: [410] } : {},
       );
+      if (eventsResponse.status === 410 && usingSyncToken) {
+        events.length = 0;
+        syncToken = undefined;
+        url = eventsImportUrl({ ...options, includeSyncToken: false });
+        usingSyncToken = false;
+        continue;
+      }
       const body = await eventsResponse.json() as GoogleEventsResponse;
       for (const googleEvent of body.items ?? []) {
         const mapped = toImportedEvent(options.calendarId, googleEvent);
@@ -306,8 +305,8 @@ function toGoogleEventBody(card: CalendarSyncCard): unknown {
     start: { dateTime: card.startsAt },
     end: { dateTime: card.endsAt },
   };
-  if (card.notes != null) {
-    body.description = card.notes;
+  if (Object.hasOwn(card, "notes")) {
+    body.description = card.notes == null ? "" : card.notes;
   }
   return body;
 }
@@ -339,10 +338,23 @@ function toImportedEvent(
   googleCalendarId: string,
   googleEvent: GoogleEvent,
 ): CalendarImportedEvent | null {
-  if (
-    typeof googleEvent.id !== "string" || !googleEvent.start ||
-    !googleEvent.end
-  ) {
+  if (typeof googleEvent.id !== "string") {
+    return null;
+  }
+
+  if (googleEvent.status === "cancelled") {
+    const event: CalendarImportedEvent = {
+      googleCalendarId,
+      googleEventId: googleEvent.id,
+      status: "cancelled",
+    };
+    if (googleEvent.updated?.trim()) {
+      event.updated = googleEvent.updated;
+    }
+    return event;
+  }
+
+  if (!googleEvent.start || !googleEvent.end) {
     return null;
   }
   const startsAt = timestampFromGoogleEventDate(googleEvent.start, "start");
@@ -365,6 +377,26 @@ function toImportedEvent(
     event.updated = googleEvent.updated;
   }
   return event;
+}
+
+function eventsImportUrl(options: {
+  calendarId: string;
+  request: CalendarImportRequest;
+  includeSyncToken: boolean;
+}): URL {
+  const url = new URL(
+    `${googleCalendarBaseUrl}/calendars/${
+      encodeURIComponent(options.calendarId)
+    }/events`,
+  );
+  url.searchParams.set("singleEvents", "true");
+  if (options.includeSyncToken) {
+    url.searchParams.set("syncToken", options.request.syncToken!.trim());
+  } else {
+    url.searchParams.set("timeMin", options.request.startsAt);
+    url.searchParams.set("timeMax", options.request.endsAt);
+  }
+  return url;
 }
 
 function timestampFromGoogleEventDate(

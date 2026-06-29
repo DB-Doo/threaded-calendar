@@ -9,7 +9,7 @@ export type CalendarSyncCard = {
   endsAt: string;
   googleCalendarId: string;
   googleEventId?: string;
-  notes?: string;
+  notes?: string | null;
 };
 
 export type CalendarWriteRequest = {
@@ -35,10 +35,11 @@ export type CalendarSyncContext = {
 export type CalendarImportedEvent = {
   googleCalendarId: string;
   googleEventId: string;
-  title: string;
-  startsAt: string;
-  endsAt: string;
+  title?: string;
+  startsAt?: string;
+  endsAt?: string;
   notes?: string;
+  status?: "confirmed" | "cancelled";
   updated?: string;
 };
 

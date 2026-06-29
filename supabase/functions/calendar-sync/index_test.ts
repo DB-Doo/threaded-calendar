@@ -458,6 +458,27 @@ Deno.test("invalid import endsAt returns controlled error and does not call Goog
   });
 });
 
+Deno.test("non-string import syncToken returns controlled error and does not call Google", async () => {
+  const calls: string[] = [];
+
+  const response = await handleCalendarSync(
+    {
+      operation: "import",
+      startsAt: "2026-05-20T00:00:00.000Z",
+      endsAt: "2026-05-21T00:00:00.000Z",
+      syncToken: 7,
+    } as unknown as CalendarSyncRequest,
+    recordingGoogleClient(calls),
+    syncContext,
+  );
+
+  assertEquals(calls, []);
+  assertEquals(response, {
+    ok: false,
+    errorMessage: "syncToken must be a string",
+  });
+});
+
 Deno.test("http handler rejects non-post requests", async () => {
   const response = await handleCalendarSyncHttpRequest(
     new Request("http://localhost/calendar-sync"),

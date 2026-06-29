@@ -7,16 +7,13 @@ import {
   corsHeaders,
   jsonResponse,
 } from "../_shared/auth.ts";
-import { supabaseGoogleTokenStore } from "../_shared/google_tokens.ts";
+import { googleCalendarAccessTokenProvider } from "../_shared/google_tokens.ts";
 import type { CalendarSyncCard } from "./types.ts";
 import type {
   CalendarSyncContext,
   CalendarSyncRequest,
   CalendarSyncResponse,
 } from "./types.ts";
-
-const googleReconnectError =
-  "Google Calendar connection unavailable; reconnect Google Calendar";
 
 export async function handleCalendarSync(
   request: CalendarSyncRequest,
@@ -127,6 +124,11 @@ function validateRequest(request: CalendarSyncRequest): string | null {
 
   if (request.operation === "import") {
     if (
+      request.syncToken != null && typeof request.syncToken !== "string"
+    ) {
+      return "syncToken must be a string";
+    }
+    if (
       typeof request.startsAt !== "string" ||
       Number.isNaN(Date.parse(request.startsAt))
     ) {
@@ -188,23 +190,7 @@ function isCalendarSyncCard(value: unknown): value is CalendarSyncCard {
 
 const defaultGoogleCalendarClient: GoogleCalendarClient =
   new GoogleCalendarRestClient({
-    accessTokenProvider: {
-      async accessTokenFor(userId) {
-        let tokenStore: ReturnType<typeof supabaseGoogleTokenStore>;
-        try {
-          tokenStore = supabaseGoogleTokenStore();
-        } catch (_) {
-          throw new Error(googleReconnectError);
-        }
-
-        const tokenSet = await tokenStore.load(userId);
-        if (tokenSet?.accessToken?.trim()) {
-          return tokenSet.accessToken;
-        }
-
-        throw new Error(googleReconnectError);
-      },
-    },
+    accessTokenProvider: googleCalendarAccessTokenProvider(),
   });
 
 if (import.meta.main) {
