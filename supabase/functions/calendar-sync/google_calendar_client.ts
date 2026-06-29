@@ -51,6 +51,7 @@ type GoogleCalendarListResponse = {
     id?: string;
     accessRole?: string;
   }>;
+  nextPageToken?: string;
 };
 
 type GoogleEventDate = {
@@ -69,6 +70,7 @@ type GoogleEvent = {
 
 type GoogleEventsResponse = {
   items?: GoogleEvent[];
+  nextPageToken?: string;
   nextSyncToken?: string;
 };
 
@@ -119,7 +121,7 @@ export class GoogleCalendarRestClient implements GoogleCalendarClient {
         encodeURIComponent(card.googleCalendarId)
       }/events/${encodeURIComponent(googleEventId)}`,
       {
-        method: "PUT",
+        method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(toGoogleEventBody(card)),
       },
@@ -141,6 +143,7 @@ export class GoogleCalendarRestClient implements GoogleCalendarClient {
       }/events/${encodeURIComponent(googleEventId)}`,
       { method: "DELETE" },
       "delete",
+      { acceptedStatuses: [404, 410] },
     );
   }
 
@@ -148,39 +151,94 @@ export class GoogleCalendarRestClient implements GoogleCalendarClient {
     request: CalendarImportRequest,
     context: CalendarSyncContext,
   ): Promise<GoogleCalendarImportResult> {
-    const calendarListResponse = await this.#request(
-      context,
-      `${googleCalendarBaseUrl}/users/me/calendarList`,
-      { method: "GET" },
-      "calendar list",
-    );
-    const calendarList = await calendarListResponse
-      .json() as GoogleCalendarListResponse;
-    const ownedCalendarIds = (calendarList.items ?? [])
-      .filter((calendar) => calendar.accessRole === "owner")
-      .map((calendar) => calendar.id)
-      .filter((calendarId): calendarId is string =>
-        typeof calendarId === "string" && calendarId.trim().length > 0
-      );
+    const ownedCalendarIds = await this.#ownedCalendarIds(context);
 
     const events: CalendarImportedEvent[] = [];
     let syncToken: string | undefined;
-    const includeSyncToken = ownedCalendarIds.length === 1 &&
+    const importSingleCalendar = ownedCalendarIds.length === 1;
+    const includeSyncToken = importSingleCalendar &&
       request.syncToken?.trim();
 
     for (const calendarId of ownedCalendarIds) {
-      const url = new URL(
-        `${googleCalendarBaseUrl}/calendars/${
-          encodeURIComponent(calendarId)
-        }/events`,
-      );
-      url.searchParams.set("singleEvents", "true");
-      url.searchParams.set("timeMin", request.startsAt);
-      url.searchParams.set("timeMax", request.endsAt);
-      if (includeSyncToken) {
-        url.searchParams.set("syncToken", request.syncToken!.trim());
+      const result = await this.#eventsForCalendar(context, {
+        calendarId,
+        request,
+        includeSyncToken: Boolean(includeSyncToken),
+      });
+      events.push(...result.events);
+      if (importSingleCalendar && result.syncToken?.trim()) {
+        syncToken = result.syncToken;
       }
+    }
 
+    const result: GoogleCalendarImportResult = {
+      events,
+      contextUserId: context.userId,
+    };
+    if (importSingleCalendar && syncToken?.trim()) {
+      result.syncToken = syncToken;
+    }
+    return result;
+  }
+
+  async #ownedCalendarIds(
+    context: CalendarSyncContext,
+  ): Promise<string[]> {
+    const calendarIds: string[] = [];
+    const url = new URL(`${googleCalendarBaseUrl}/users/me/calendarList`);
+
+    while (true) {
+      const calendarListResponse = await this.#request(
+        context,
+        url.toString(),
+        { method: "GET" },
+        "calendar list",
+      );
+      const calendarList = await calendarListResponse
+        .json() as GoogleCalendarListResponse;
+      calendarIds.push(
+        ...(calendarList.items ?? [])
+          .filter((calendar) => calendar.accessRole === "owner")
+          .map((calendar) => calendar.id)
+          .filter((calendarId): calendarId is string =>
+            typeof calendarId === "string" && calendarId.trim().length > 0
+          ),
+      );
+
+      if (!calendarList.nextPageToken?.trim()) {
+        break;
+      }
+      url.searchParams.set("pageToken", calendarList.nextPageToken);
+    }
+
+    return calendarIds;
+  }
+
+  async #eventsForCalendar(
+    context: CalendarSyncContext,
+    options: {
+      calendarId: string;
+      request: CalendarImportRequest;
+      includeSyncToken: boolean;
+    },
+  ): Promise<{ events: CalendarImportedEvent[]; syncToken?: string }> {
+    const url = new URL(
+      `${googleCalendarBaseUrl}/calendars/${
+        encodeURIComponent(options.calendarId)
+      }/events`,
+    );
+    url.searchParams.set("singleEvents", "true");
+    if (options.includeSyncToken) {
+      url.searchParams.set("syncToken", options.request.syncToken!.trim());
+    } else {
+      url.searchParams.set("timeMin", options.request.startsAt);
+      url.searchParams.set("timeMax", options.request.endsAt);
+    }
+
+    const events: CalendarImportedEvent[] = [];
+    let syncToken: string | undefined;
+
+    while (true) {
       const eventsResponse = await this.#request(
         context,
         url.toString(),
@@ -188,18 +246,24 @@ export class GoogleCalendarRestClient implements GoogleCalendarClient {
         "event import",
       );
       const body = await eventsResponse.json() as GoogleEventsResponse;
-      if (body.nextSyncToken?.trim()) {
-        syncToken = body.nextSyncToken;
-      }
       for (const googleEvent of body.items ?? []) {
-        const mapped = toImportedEvent(calendarId, googleEvent);
+        const mapped = toImportedEvent(options.calendarId, googleEvent);
         if (mapped != null) {
           events.push(mapped);
         }
       }
+
+      const nextPageToken = body.nextPageToken?.trim();
+      if (!nextPageToken) {
+        if (body.nextSyncToken?.trim()) {
+          syncToken = body.nextSyncToken;
+        }
+        break;
+      }
+      url.searchParams.set("pageToken", nextPageToken);
     }
 
-    return { events, syncToken, contextUserId: context.userId };
+    return { events, syncToken };
   }
 
   async #request(
@@ -207,6 +271,7 @@ export class GoogleCalendarRestClient implements GoogleCalendarClient {
     url: string,
     init: RequestInit,
     operation: string,
+    options: { acceptedStatuses?: number[] } = {},
   ): Promise<Response> {
     const accessToken = await this.#accessTokenProvider.accessTokenFor(
       context.userId,
@@ -215,6 +280,9 @@ export class GoogleCalendarRestClient implements GoogleCalendarClient {
     headers.set("authorization", `Bearer ${accessToken}`);
 
     const response = await this.#fetch(url, { ...init, headers });
+    if (options.acceptedStatuses?.includes(response.status)) {
+      return response;
+    }
     if (!response.ok) {
       const body = await response.text();
       throw new Error(
@@ -228,11 +296,20 @@ export class GoogleCalendarRestClient implements GoogleCalendarClient {
 }
 
 function toGoogleEventBody(card: CalendarSyncCard): unknown {
-  return {
+  const body: {
+    summary: string;
+    start: { dateTime: string };
+    end: { dateTime: string };
+    description?: string;
+  } = {
     summary: card.title,
     start: { dateTime: card.startsAt },
     end: { dateTime: card.endsAt },
   };
+  if (card.notes != null) {
+    body.description = card.notes;
+  }
+  return body;
 }
 
 function writeResultFromResponse(

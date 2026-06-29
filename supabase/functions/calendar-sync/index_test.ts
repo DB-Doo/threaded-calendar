@@ -242,6 +242,25 @@ Deno.test("blank google calendar id returns error and does not call Google", asy
   });
 });
 
+Deno.test("non-string notes returns error and does not call Google", async () => {
+  const calls: string[] = [];
+
+  const response = await handleCalendarSync(
+    {
+      operation: "create",
+      card: { ...baseCard, notes: 7 },
+    } as unknown as CalendarSyncRequest,
+    recordingGoogleClient(calls),
+    syncContext,
+  );
+
+  assertEquals(calls, []);
+  assertEquals(response, {
+    ok: false,
+    errorMessage: "Calendar sync card is required",
+  });
+});
+
 Deno.test("invalid start timestamp returns error and does not call Google", async () => {
   const calls: string[] = [];
 

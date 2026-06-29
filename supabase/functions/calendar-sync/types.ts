@@ -9,6 +9,7 @@ export type CalendarSyncCard = {
   endsAt: string;
   googleCalendarId: string;
   googleEventId?: string;
+  notes?: string;
 };
 
 export type CalendarWriteRequest = {

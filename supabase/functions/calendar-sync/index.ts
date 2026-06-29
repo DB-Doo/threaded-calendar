@@ -182,7 +182,8 @@ function isCalendarSyncCard(value: unknown): value is CalendarSyncCard {
     typeof card.startsAt === "string" &&
     typeof card.endsAt === "string" &&
     typeof card.googleCalendarId === "string" &&
-    (card.googleEventId == null || typeof card.googleEventId === "string");
+    (card.googleEventId == null || typeof card.googleEventId === "string") &&
+    (card.notes == null || typeof card.notes === "string");
 }
 
 const defaultGoogleCalendarClient: GoogleCalendarClient =
