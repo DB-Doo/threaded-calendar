@@ -6,6 +6,7 @@ enum GoogleConnectionState {
   connecting,
   connected,
   reconnectNeeded,
+  failed,
 }
 
 final class GoogleAuthController {
@@ -29,7 +30,12 @@ final class GoogleAuthController {
   }
 
   Future<GoogleConnectionState> handleCallback(Uri uri) async {
-    final session = await _gateway.sessionFromCallback(uri);
+    final GoogleAuthSession? session;
+    try {
+      session = await _gateway.sessionFromCallback(uri);
+    } on FormatException {
+      return GoogleConnectionState.signedOut;
+    }
     if (session == null) {
       return GoogleConnectionState.signedOut;
     }
@@ -41,12 +47,21 @@ final class GoogleAuthController {
         providerRefreshToken.trim().isEmpty) {
       return GoogleConnectionState.reconnectNeeded;
     }
-    await _gateway.bootstrapGoogleTokens({
-      'providerToken': providerToken,
-      'providerRefreshToken': providerRefreshToken,
-      'expiresIn': session.expiresIn,
-      'requiredScopes': requiredScopes,
-    });
-    return GoogleConnectionState.connected;
+    final GoogleAuthBootstrapResult result;
+    try {
+      result = await _gateway.bootstrapGoogleTokens({
+        'providerToken': providerToken,
+        'providerRefreshToken': providerRefreshToken,
+        'requiredScopes': requiredScopes,
+      });
+    } catch (_) {
+      return GoogleConnectionState.failed;
+    }
+    return switch (result.status) {
+      GoogleAuthBootstrapStatus.ok => GoogleConnectionState.connected,
+      GoogleAuthBootstrapStatus.reconnectNeeded =>
+        GoogleConnectionState.reconnectNeeded,
+      GoogleAuthBootstrapStatus.failed => GoogleConnectionState.failed,
+    };
   }
 }

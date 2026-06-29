@@ -15,6 +15,42 @@ final class GoogleAuthSession {
   final int? expiresIn;
 }
 
+enum GoogleAuthBootstrapStatus { ok, reconnectNeeded, failed }
+
+final class GoogleAuthBootstrapResult {
+  const GoogleAuthBootstrapResult.ok()
+    : this._(GoogleAuthBootstrapStatus.ok, null);
+
+  const GoogleAuthBootstrapResult.reconnectNeeded([String? message])
+    : this._(GoogleAuthBootstrapStatus.reconnectNeeded, message);
+
+  const GoogleAuthBootstrapResult.failed([String? message])
+    : this._(GoogleAuthBootstrapStatus.failed, message);
+
+  const GoogleAuthBootstrapResult._(this.status, this.message);
+
+  factory GoogleAuthBootstrapResult.fromFunctionData(Object? data) {
+    if (data is Map && data['ok'] == true) {
+      return const GoogleAuthBootstrapResult.ok();
+    }
+
+    final errorCode = data is Map ? data['errorCode'] : null;
+    final errorMessage = data is Map ? data['errorMessage'] : null;
+    final message = errorMessage is String && errorMessage.trim().isNotEmpty
+        ? errorMessage.trim()
+        : null;
+
+    if (errorCode == 'reconnect_required') {
+      return GoogleAuthBootstrapResult.reconnectNeeded(message);
+    }
+
+    return GoogleAuthBootstrapResult.failed(message);
+  }
+
+  final GoogleAuthBootstrapStatus status;
+  final String? message;
+}
+
 abstract interface class GoogleAuthGateway {
   Future<Uri> googleOAuthUrl({
     required String redirectTo,
@@ -26,7 +62,9 @@ abstract interface class GoogleAuthGateway {
 
   Future<GoogleAuthSession?> sessionFromCallback(Uri uri);
 
-  Future<void> bootstrapGoogleTokens(Map<String, Object?> body);
+  Future<GoogleAuthBootstrapResult> bootstrapGoogleTokens(
+    Map<String, Object?> body,
+  );
 }
 
 final class SupabaseGoogleAuthGateway implements GoogleAuthGateway {
@@ -66,18 +104,30 @@ final class SupabaseGoogleAuthGateway implements GoogleAuthGateway {
     if (!uri.hasQuery && uri.fragment.isEmpty) {
       return null;
     }
-    final response = await _client.auth.getSessionFromUrl(uri);
-    final session = response.session;
-    return GoogleAuthSession(
-      supabaseAccessToken: session.accessToken,
-      providerToken: session.providerToken,
-      providerRefreshToken: session.providerRefreshToken,
-      expiresIn: session.expiresIn,
-    );
+    try {
+      final response = await _client.auth.getSessionFromUrl(uri);
+      final session = response.session;
+      return GoogleAuthSession(
+        supabaseAccessToken: session.accessToken,
+        providerToken: session.providerToken,
+        providerRefreshToken: session.providerRefreshToken,
+        expiresIn: session.expiresIn,
+      );
+    } on AuthException {
+      return null;
+    } on FormatException {
+      return null;
+    }
   }
 
   @override
-  Future<void> bootstrapGoogleTokens(Map<String, Object?> body) async {
-    await _client.functions.invoke('google-token-bootstrap', body: body);
+  Future<GoogleAuthBootstrapResult> bootstrapGoogleTokens(
+    Map<String, Object?> body,
+  ) async {
+    final response = await _client.functions.invoke(
+      'google-token-bootstrap',
+      body: body,
+    );
+    return GoogleAuthBootstrapResult.fromFunctionData(response.data);
   }
 }

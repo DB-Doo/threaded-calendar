@@ -68,7 +68,6 @@ void main() {
       expect(gateway.bootstrapBodies.single, {
         'providerToken': 'google-access',
         'providerRefreshToken': 'google-refresh',
-        'expiresIn': 3600,
         'requiredScopes': GoogleAuthController.requiredScopes,
       });
     },
@@ -94,6 +93,96 @@ void main() {
       expect(gateway.bootstrapBodies, isEmpty);
     },
   );
+
+  test(
+    'callback reports reconnect when bootstrap function requires reconnect',
+    () async {
+      final gateway = _FakeGoogleAuthGateway()
+        ..callbackSession = const GoogleAuthSession(
+          supabaseAccessToken: 'supabase-jwt',
+          providerToken: 'google-access',
+          providerRefreshToken: 'google-refresh',
+          expiresIn: 3600,
+        )
+        ..bootstrapResult = const GoogleAuthBootstrapResult.reconnectNeeded();
+      final controller = GoogleAuthController(gateway);
+
+      final state = await controller.handleCallback(
+        Uri.parse('http://127.0.0.1:56691/#access_token=supabase-jwt'),
+      );
+
+      expect(state, GoogleConnectionState.reconnectNeeded);
+      expect(gateway.bootstrapBodies.single, {
+        'providerToken': 'google-access',
+        'providerRefreshToken': 'google-refresh',
+        'requiredScopes': GoogleAuthController.requiredScopes,
+      });
+    },
+  );
+
+  test(
+    'callback reports failed when bootstrap function rejects without reconnect',
+    () async {
+      final gateway = _FakeGoogleAuthGateway()
+        ..callbackSession = const GoogleAuthSession(
+          supabaseAccessToken: 'supabase-jwt',
+          providerToken: 'google-access',
+          providerRefreshToken: 'google-refresh',
+          expiresIn: 3600,
+        )
+        ..bootstrapResult = const GoogleAuthBootstrapResult.failed();
+      final controller = GoogleAuthController(gateway);
+
+      final state = await controller.handleCallback(
+        Uri.parse('http://127.0.0.1:56691/#access_token=supabase-jwt'),
+      );
+
+      expect(state, GoogleConnectionState.failed);
+      expect(gateway.bootstrapBodies.single, {
+        'providerToken': 'google-access',
+        'providerRefreshToken': 'google-refresh',
+        'requiredScopes': GoogleAuthController.requiredScopes,
+      });
+    },
+  );
+
+  test('callback reports signed out when callback parsing fails', () async {
+    final gateway = _FakeGoogleAuthGateway()
+      ..callbackException = const FormatException('Malformed callback URL');
+    final controller = GoogleAuthController(gateway);
+
+    final state = await controller.handleCallback(
+      Uri.parse('http://127.0.0.1:56691/#broken'),
+    );
+
+    expect(state, GoogleConnectionState.signedOut);
+    expect(gateway.bootstrapBodies, isEmpty);
+  });
+
+  test('bootstrap response parser maps edge function states', () {
+    expect(
+      GoogleAuthBootstrapResult.fromFunctionData({'ok': true}).status,
+      GoogleAuthBootstrapStatus.ok,
+    );
+    expect(
+      GoogleAuthBootstrapResult.fromFunctionData({
+        'ok': false,
+        'errorCode': 'reconnect_required',
+      }).status,
+      GoogleAuthBootstrapStatus.reconnectNeeded,
+    );
+    expect(
+      GoogleAuthBootstrapResult.fromFunctionData({
+        'ok': false,
+        'errorCode': 'token_store_failed',
+      }).status,
+      GoogleAuthBootstrapStatus.failed,
+    );
+    expect(
+      GoogleAuthBootstrapResult.fromFunctionData(null).status,
+      GoogleAuthBootstrapStatus.failed,
+    );
+  });
 }
 
 final class _FakeGoogleAuthGateway implements GoogleAuthGateway {
@@ -102,6 +191,9 @@ final class _FakeGoogleAuthGateway implements GoogleAuthGateway {
   final launchedUrls = <Uri>[];
   final bootstrapBodies = <Map<String, Object?>>[];
   GoogleAuthSession? callbackSession;
+  Object? callbackException;
+  GoogleAuthBootstrapResult bootstrapResult =
+      const GoogleAuthBootstrapResult.ok();
 
   @override
   Future<Uri> googleOAuthUrl({
@@ -124,11 +216,18 @@ final class _FakeGoogleAuthGateway implements GoogleAuthGateway {
 
   @override
   Future<GoogleAuthSession?> sessionFromCallback(Uri uri) async {
+    final exception = callbackException;
+    if (exception != null) {
+      Error.throwWithStackTrace(exception, StackTrace.current);
+    }
     return callbackSession;
   }
 
   @override
-  Future<void> bootstrapGoogleTokens(Map<String, Object?> body) async {
+  Future<GoogleAuthBootstrapResult> bootstrapGoogleTokens(
+    Map<String, Object?> body,
+  ) async {
     bootstrapBodies.add(body);
+    return bootstrapResult;
   }
 }
