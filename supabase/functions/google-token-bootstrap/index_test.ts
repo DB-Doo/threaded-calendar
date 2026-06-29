@@ -18,22 +18,28 @@ function supabaseVerifiedAuthorizationHeader(userId = "user-1"): string {
 }
 
 function failingStore(): GoogleTokenStore {
+  return rejectingStore(new Error("should not save"));
+}
+
+function rejectingStore(error: Error): GoogleTokenStore {
   return {
-    save: async () => {
-      throw new Error("should not save");
+    save: () => Promise.reject(error),
+    load: () => Promise.resolve(null),
+  };
+}
+
+function recordingStore(saved: unknown[]): GoogleTokenStore {
+  return {
+    save: (tokenSet) => {
+      saved.push(tokenSet);
+      return Promise.resolve();
     },
-    load: async () => null,
+    load: () => Promise.resolve(null),
   };
 }
 
 Deno.test("stores transient provider tokens for authenticated user", async () => {
   const saved: unknown[] = [];
-  const store: GoogleTokenStore = {
-    save: async (tokenSet) => {
-      saved.push(tokenSet);
-    },
-    load: async () => null,
-  };
 
   const response = await handleTokenBootstrap(
     {
@@ -42,7 +48,7 @@ Deno.test("stores transient provider tokens for authenticated user", async () =>
       requiredScopes,
     },
     { userId: "user-1" },
-    store,
+    recordingStore(saved),
   );
 
   assertEquals(response, { ok: true });
@@ -57,12 +63,6 @@ Deno.test("stores transient provider tokens for authenticated user", async () =>
 
 Deno.test("stores token expiration when supplied by an older client", async () => {
   const saved: unknown[] = [];
-  const store: GoogleTokenStore = {
-    save: async (tokenSet) => {
-      saved.push(tokenSet);
-    },
-    load: async () => null,
-  };
 
   const response = await handleTokenBootstrap(
     {
@@ -72,7 +72,7 @@ Deno.test("stores token expiration when supplied by an older client", async () =
       requiredScopes,
     },
     { userId: "user-1" },
-    store,
+    recordingStore(saved),
     () => 1000,
   );
 
@@ -89,12 +89,6 @@ Deno.test("stores token expiration when supplied by an older client", async () =
 Deno.test("ignores non-positive and non-finite token expirations", async () => {
   for (const expiresIn of [Number.NaN, Infinity, 0, -1]) {
     const saved: unknown[] = [];
-    const store: GoogleTokenStore = {
-      save: async (tokenSet) => {
-        saved.push(tokenSet);
-      },
-      load: async () => null,
-    };
 
     const response = await handleTokenBootstrap(
       {
@@ -104,7 +98,7 @@ Deno.test("ignores non-positive and non-finite token expirations", async () => {
         requiredScopes,
       },
       { userId: "user-1" },
-      store,
+      recordingStore(saved),
       () => 1000,
     );
 
@@ -121,12 +115,6 @@ Deno.test("ignores non-positive and non-finite token expirations", async () => {
 
 Deno.test("ignores huge finite token expirations outside date range", async () => {
   const saved: unknown[] = [];
-  const store: GoogleTokenStore = {
-    save: async (tokenSet) => {
-      saved.push(tokenSet);
-    },
-    load: async () => null,
-  };
 
   const response = await handleTokenBootstrap(
     {
@@ -136,7 +124,7 @@ Deno.test("ignores huge finite token expirations outside date range", async () =
       requiredScopes,
     },
     { userId: "user-1" },
-    store,
+    recordingStore(saved),
     () => 1000,
   );
 
@@ -288,12 +276,6 @@ Deno.test("http handler rejects non-object json bodies", async () => {
 
 Deno.test("http handler returns reconnect required for missing access token", async () => {
   const saved: unknown[] = [];
-  const store: GoogleTokenStore = {
-    save: async (tokenSet) => {
-      saved.push(tokenSet);
-    },
-    load: async () => null,
-  };
 
   const response = await handleHttpRequest(
     new Request("http://localhost/google-token-bootstrap", {
@@ -304,7 +286,7 @@ Deno.test("http handler returns reconnect required for missing access token", as
         requiredScopes,
       }),
     }),
-    store,
+    recordingStore(saved),
   );
 
   assertEquals(response.status, 200);
@@ -334,12 +316,7 @@ Deno.test("http handler returns controlled error when token storage fails", asyn
           requiredScopes,
         }),
       }),
-      {
-        save: async () => {
-          throw new Error("database unavailable");
-        },
-        load: async () => null,
-      },
+      rejectingStore(new Error("database unavailable")),
     );
 
     assertEquals(response.status, 500);
@@ -356,12 +333,6 @@ Deno.test("http handler returns controlled error when token storage fails", asyn
 
 Deno.test("http handler stores tokens for the authorization user", async () => {
   const saved: unknown[] = [];
-  const store: GoogleTokenStore = {
-    save: async (tokenSet) => {
-      saved.push(tokenSet);
-    },
-    load: async () => null,
-  };
 
   const response = await handleHttpRequest(
     new Request("http://localhost/google-token-bootstrap", {
@@ -375,7 +346,7 @@ Deno.test("http handler stores tokens for the authorization user", async () => {
         requiredScopes,
       }),
     }),
-    store,
+    recordingStore(saved),
   );
 
   assertEquals(response.status, 200);
