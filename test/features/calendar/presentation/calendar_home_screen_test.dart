@@ -36,6 +36,32 @@ void main() {
     expect(gateway.launchedUrls, [Uri.parse('https://auth.example/google')]);
   });
 
+  testWidgets('signed-out Supabase mode does not load calendar data', (
+    tester,
+  ) async {
+    final repository = _ThrowingLoadRepository();
+
+    await _pumpHome(
+      tester,
+      repository: repository,
+      config: _supabaseConfig,
+      googleAuthController: GoogleAuthController(_FakeGoogleAuthGateway()),
+    );
+
+    expect(repository.loadCalls, 0);
+    expect(find.text('Connect Google'), findsOneWidget);
+    expect(find.text('Calendar failed to load'), findsNothing);
+    expect(find.textContaining('sign-in required'), findsNothing);
+
+    final createButton = tester.widget<IconButton>(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is IconButton && widget.tooltip == 'Create sample card',
+      ),
+    );
+    expect(createButton.onPressed, isNull);
+  });
+
   testWidgets('connected mode shows refresh action', (tester) async {
     final repository = _RefreshTrackingRepository();
 
@@ -54,6 +80,65 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(repository.refreshGoogleCalls, 1);
+  });
+
+  testWidgets('connected callback loads after auth state is resolved', (
+    tester,
+  ) async {
+    final gateway = _DelayedConnectedGoogleAuthGateway();
+    final repository = _AuthSequencedRepository(gateway);
+
+    await _pumpHome(
+      tester,
+      repository: repository,
+      config: _supabaseConfig,
+      googleAuthController: GoogleAuthController(gateway),
+    );
+
+    expect(gateway.callbackResolved, isTrue);
+    expect(repository.loadBeforeCallbackResolvedCalls, 0);
+    expect(repository.loadCalls, 1);
+    expect(find.text('Send task update'), findsOneWidget);
+    expect(find.byTooltip('Refresh Google'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Refresh Google'));
+    await tester.pumpAndSettle();
+
+    expect(repository.refreshGoogleCalls, 1);
+    expect(repository.loadCalls, 2);
+    expect(
+      find.textContaining('Calendar state has not been loaded'),
+      findsNothing,
+    );
+  });
+
+  testWidgets('refresh from unloaded error shell retries initial load first', (
+    tester,
+  ) async {
+    final repository = _FirstLoadFailsRepository();
+
+    await _pumpHome(
+      tester,
+      repository: repository,
+      config: _supabaseConfig,
+      googleAuthController: GoogleAuthController(
+        _FakeGoogleAuthGateway.connected(),
+      ),
+    );
+
+    expect(find.byTooltip('Refresh Google'), findsOneWidget);
+    expect(find.textContaining('initial load failed'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Refresh Google'));
+    await tester.pumpAndSettle();
+
+    expect(repository.loadCalls, 3);
+    expect(repository.refreshGoogleCalls, 1);
+    expect(find.text('Send task update'), findsOneWidget);
+    expect(
+      find.textContaining('Calendar state has not been loaded'),
+      findsNothing,
+    );
   });
 
   testWidgets('task card can be marked complete', (tester) async {
@@ -416,6 +501,47 @@ final class _FakeGoogleAuthGateway implements GoogleAuthGateway {
   }
 }
 
+final class _DelayedConnectedGoogleAuthGateway implements GoogleAuthGateway {
+  var callbackResolved = false;
+  final redirectTos = <String>[];
+  final launchedUrls = <Uri>[];
+
+  @override
+  Future<GoogleAuthBootstrapResult> bootstrapGoogleTokens({
+    required String supabaseAccessToken,
+    required Map<String, Object?> body,
+  }) async {
+    return const GoogleAuthBootstrapResult.ok();
+  }
+
+  @override
+  Future<Uri> googleOAuthUrl({
+    required String redirectTo,
+    required String scopes,
+    required Map<String, String> queryParams,
+  }) async {
+    redirectTos.add(redirectTo);
+    return Uri.parse('https://auth.example/google');
+  }
+
+  @override
+  Future<void> launch(Uri url) async {
+    launchedUrls.add(url);
+  }
+
+  @override
+  Future<GoogleAuthSession?> sessionFromCallback(Uri uri) async {
+    await Future<void>.delayed(Duration.zero);
+    callbackResolved = true;
+    return const GoogleAuthSession(
+      supabaseAccessToken: 'supabase-jwt',
+      providerToken: 'provider-token',
+      providerRefreshToken: 'provider-refresh-token',
+      expiresIn: 3600,
+    );
+  }
+}
+
 mixin _UnsupportedArchiveOperations implements CalendarRepository {
   @override
   Future<CalendarArchiveSnapshot> loadArchive() async {
@@ -463,6 +589,42 @@ mixin _UnsupportedArchiveOperations implements CalendarRepository {
   }
 }
 
+final class _ThrowingLoadRepository
+    with _UnsupportedArchiveOperations
+    implements CalendarRepository {
+  var loadCalls = 0;
+
+  @override
+  Future<CalendarSnapshot> loadWeek(DateTime visibleDate) async {
+    loadCalls += 1;
+    throw StateError('sign-in required load should not run');
+  }
+
+  @override
+  Future<TimelineCard> createCard(TimelineCard card) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<TimelineCard> updateCard(TimelineCard card) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<TimelineCard> rescheduleCard({
+    required String cardId,
+    required DateTime start,
+    required DateTime end,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> deleteCard(String cardId) {
+    throw UnimplementedError();
+  }
+}
+
 final class _RefreshTrackingRepository
     with _UnsupportedArchiveOperations
     implements CalendarRepository {
@@ -470,6 +632,101 @@ final class _RefreshTrackingRepository
 
   @override
   Future<CalendarSnapshot> loadWeek(DateTime visibleDate) async {
+    return _singleTaskSnapshot(visibleDate);
+  }
+
+  @override
+  Future<void> refreshGoogle() async {
+    refreshGoogleCalls += 1;
+  }
+
+  @override
+  Future<TimelineCard> createCard(TimelineCard card) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<TimelineCard> updateCard(TimelineCard card) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<TimelineCard> rescheduleCard({
+    required String cardId,
+    required DateTime start,
+    required DateTime end,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> deleteCard(String cardId) {
+    throw UnimplementedError();
+  }
+}
+
+final class _AuthSequencedRepository
+    with _UnsupportedArchiveOperations
+    implements CalendarRepository {
+  _AuthSequencedRepository(this._gateway);
+
+  final _DelayedConnectedGoogleAuthGateway _gateway;
+  var loadCalls = 0;
+  var loadBeforeCallbackResolvedCalls = 0;
+  var refreshGoogleCalls = 0;
+
+  @override
+  Future<CalendarSnapshot> loadWeek(DateTime visibleDate) async {
+    loadCalls += 1;
+    if (!_gateway.callbackResolved) {
+      loadBeforeCallbackResolvedCalls += 1;
+      throw StateError('load raced auth callback');
+    }
+    return _singleTaskSnapshot(visibleDate);
+  }
+
+  @override
+  Future<void> refreshGoogle() async {
+    refreshGoogleCalls += 1;
+  }
+
+  @override
+  Future<TimelineCard> createCard(TimelineCard card) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<TimelineCard> updateCard(TimelineCard card) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<TimelineCard> rescheduleCard({
+    required String cardId,
+    required DateTime start,
+    required DateTime end,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> deleteCard(String cardId) {
+    throw UnimplementedError();
+  }
+}
+
+final class _FirstLoadFailsRepository
+    with _UnsupportedArchiveOperations
+    implements CalendarRepository {
+  var loadCalls = 0;
+  var refreshGoogleCalls = 0;
+
+  @override
+  Future<CalendarSnapshot> loadWeek(DateTime visibleDate) async {
+    loadCalls += 1;
+    if (loadCalls == 1) {
+      throw StateError('initial load failed');
+    }
     return _singleTaskSnapshot(visibleDate);
   }
 

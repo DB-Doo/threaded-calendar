@@ -46,6 +46,7 @@ final class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
   GoogleConnectionState _googleState = GoogleConnectionState.sampleMode;
   CalendarState? _state;
   Object? _error;
+  var _hasLoadedCalendarState = false;
 
   @override
   void initState() {
@@ -74,8 +75,7 @@ final class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
     _googleState = _config.isSupabaseConfigured
         ? GoogleConnectionState.signedOut
         : GoogleConnectionState.sampleMode;
-    _handleGoogleCallback();
-    _load();
+    _initialize();
   }
 
   @override
@@ -120,7 +120,7 @@ final class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
           IconButton(
             tooltip: 'Archive',
             icon: const Icon(Icons.archive_outlined),
-            onPressed: _showArchiveView,
+            onPressed: _hasLoadedCalendarState ? _showArchiveView : null,
           ),
           IconButton(
             tooltip: 'Create sample card',
@@ -216,38 +216,87 @@ final class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
     };
   }
 
-  Future<void> _handleGoogleCallback() async {
+  bool get _canLoadCalendar =>
+      !_config.isSupabaseConfigured ||
+      _googleState == GoogleConnectionState.connected;
+
+  Future<void> _initialize() async {
     if (!_config.isSupabaseConfigured) {
-      return;
-    }
-    final googleAuthController = _googleAuthController;
-    if (googleAuthController == null) {
+      await _load();
       return;
     }
 
-    final state = await googleAuthController.handleCallback(Uri.base);
+    final googleState = await _resolveGoogleState();
     if (!mounted) {
       return;
     }
-    setState(() => _googleState = state);
+    setState(() => _googleState = googleState);
+
+    if (googleState == GoogleConnectionState.connected) {
+      await _load();
+      return;
+    }
+
+    _showEmptyCalendarShell();
   }
 
-  Future<void> _load() async {
+  Future<GoogleConnectionState> _resolveGoogleState() async {
+    if (!_config.isSupabaseConfigured) {
+      return GoogleConnectionState.sampleMode;
+    }
+    final googleAuthController = _googleAuthController;
+    if (googleAuthController == null) {
+      return GoogleConnectionState.signedOut;
+    }
+
+    return googleAuthController.handleCallback(Uri.base);
+  }
+
+  Future<bool> _load() async {
+    if (!_canLoadCalendar) {
+      if (_state == null) {
+        _showEmptyCalendarShell();
+      }
+      return false;
+    }
+
     try {
       final state = await _controller.load(_visibleDate);
       if (!mounted) {
-        return;
+        return false;
       }
       setState(() {
         _state = state;
         _error = null;
+        _hasLoadedCalendarState = true;
       });
+      return true;
     } catch (error) {
       if (!mounted) {
-        return;
+        return false;
       }
       setState(() => _error = error);
+      return false;
     }
+  }
+
+  void _showEmptyCalendarShell() {
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _state = CalendarState(
+        visibleDate: _visibleDate,
+        snapshot: CalendarSnapshot(
+          visibleDate: _visibleDate,
+          threads: const [],
+          cards: const [],
+          dependencies: const [],
+        ),
+      );
+      _error = null;
+      _hasLoadedCalendarState = false;
+    });
   }
 
   Future<void> _showEditSheet(TimelineCard card) {
@@ -401,6 +450,12 @@ final class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
   }
 
   Future<void> _refreshGoogle() async {
+    if (!_hasLoadedCalendarState) {
+      final loaded = await _load();
+      if (!loaded) {
+        return;
+      }
+    }
     await _runMutation(() => _controller.refreshGoogle());
   }
 
