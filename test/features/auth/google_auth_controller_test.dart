@@ -111,6 +111,22 @@ void main() {
   });
 
   test(
+    'Supabase gateway rejects PKCE code callbacks before Supabase parsing',
+    () async {
+      final gateway = SupabaseGoogleAuthGateway(
+        SupabaseClient('https://project.supabase.co', 'anon-key'),
+      );
+
+      for (final uri in <Uri>[
+        Uri.parse('http://127.0.0.1:56691/?code=pkce-code'),
+        Uri.parse('http://127.0.0.1:56691/#code=pkce-code'),
+      ]) {
+        expect(await gateway.sessionFromCallback(uri), isNull);
+      }
+    },
+  );
+
+  test(
     'Supabase gateway authorizes bootstrap with callback session JWT',
     () async {
       final requestCompleter = Completer<HttpRequest>();
@@ -257,6 +273,25 @@ void main() {
   });
 
   test(
+    'callback reports signed out for PKCE code callback without bootstrap',
+    () async {
+      final gateway = _CallbackParsingProbeGateway(
+        SupabaseGoogleAuthGateway(
+          SupabaseClient('https://project.supabase.co', 'anon-key'),
+        ),
+      );
+      final controller = GoogleAuthController(gateway);
+
+      final state = await controller.handleCallback(
+        Uri.parse('http://127.0.0.1:56691/?code=pkce-code'),
+      );
+
+      expect(state, GoogleConnectionState.signedOut);
+      expect(gateway.bootstrapBodies, isEmpty);
+    },
+  );
+
+  test(
     'callback reports reconnect when bootstrap function requires reconnect',
     () async {
       final gateway = _FakeGoogleAuthGateway()
@@ -371,6 +406,41 @@ void main() {
       GoogleAuthBootstrapStatus.failed,
     );
   });
+}
+
+final class _CallbackParsingProbeGateway implements GoogleAuthGateway {
+  _CallbackParsingProbeGateway(this._gateway);
+
+  final GoogleAuthGateway _gateway;
+  final bootstrapBodies = <Map<String, Object?>>[];
+
+  @override
+  Future<Uri> googleOAuthUrl({
+    required String redirectTo,
+    required String scopes,
+    required Map<String, String> queryParams,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> launch(Uri url) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<GoogleAuthSession?> sessionFromCallback(Uri uri) {
+    return _gateway.sessionFromCallback(uri);
+  }
+
+  @override
+  Future<GoogleAuthBootstrapResult> bootstrapGoogleTokens({
+    required String supabaseAccessToken,
+    required Map<String, Object?> body,
+  }) async {
+    bootstrapBodies.add(body);
+    return const GoogleAuthBootstrapResult.ok();
+  }
 }
 
 final class _FakeGoogleAuthGateway implements GoogleAuthGateway {

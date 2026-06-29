@@ -126,6 +126,9 @@ final class SupabaseGoogleAuthGateway implements GoogleAuthGateway {
     if (!uri.hasQuery && uri.fragment.isEmpty) {
       return null;
     }
+    if (_hasOAuthCode(uri)) {
+      return null;
+    }
     try {
       final response = await _client.auth.getSessionFromUrl(
         uri,
@@ -142,6 +145,20 @@ final class SupabaseGoogleAuthGateway implements GoogleAuthGateway {
       return null;
     } on FormatException {
       return null;
+    }
+  }
+
+  static bool _hasOAuthCode(Uri uri) {
+    if (uri.queryParameters.containsKey('code')) {
+      return true;
+    }
+    if (uri.fragment.isEmpty) {
+      return false;
+    }
+    try {
+      return Uri.splitQueryString(uri.fragment).containsKey('code');
+    } on FormatException {
+      return false;
     }
   }
 
