@@ -1,0 +1,117 @@
+import {
+  contextFromAuthorization,
+  corsHeaders,
+  jsonResponse,
+  type SupabaseUserContext,
+} from "../_shared/auth.ts";
+import {
+  type GoogleTokenStore,
+  supabaseGoogleTokenStore,
+} from "../_shared/google_tokens.ts";
+
+export type TokenBootstrapRequest = {
+  providerToken?: unknown;
+  providerRefreshToken?: unknown;
+  expiresIn?: unknown;
+  requiredScopes?: unknown;
+};
+
+export type TokenBootstrapResponse = {
+  ok: boolean;
+  errorCode?: string;
+  errorMessage?: string;
+};
+
+export async function handleTokenBootstrap(
+  request: TokenBootstrapRequest,
+  context: SupabaseUserContext,
+  store: GoogleTokenStore,
+  nowSeconds: () => number = () => Math.floor(Date.now() / 1000),
+): Promise<TokenBootstrapResponse> {
+  if (
+    typeof request.providerToken !== "string" ||
+    !request.providerToken.trim()
+  ) {
+    return {
+      ok: false,
+      errorCode: "reconnect_required",
+      errorMessage: "Google access token is required",
+    };
+  }
+
+  if (
+    typeof request.providerRefreshToken !== "string" ||
+    !request.providerRefreshToken.trim()
+  ) {
+    return {
+      ok: false,
+      errorCode: "reconnect_required",
+      errorMessage: "Google refresh token is required",
+    };
+  }
+
+  const requiredScopes = Array.isArray(request.requiredScopes)
+    ? request.requiredScopes
+      .filter((scope): scope is string =>
+        typeof scope === "string" && scope.trim().length > 0
+      )
+      .map((scope) => scope.trim())
+    : [];
+
+  await store.save({
+    userId: context.userId,
+    accessToken: request.providerToken.trim(),
+    refreshToken: request.providerRefreshToken.trim(),
+    expiresAt: typeof request.expiresIn === "number"
+      ? nowSeconds() + request.expiresIn
+      : null,
+    scopes: requiredScopes,
+  });
+  return { ok: true };
+}
+
+export async function handleHttpRequest(
+  request: Request,
+  store?: GoogleTokenStore,
+): Promise<Response> {
+  if (request.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: corsHeaders });
+  }
+
+  if (request.method !== "POST") {
+    return jsonResponse({ ok: false, errorMessage: "POST required" }, {
+      status: 405,
+    });
+  }
+
+  const context = contextFromAuthorization(
+    request.headers.get("authorization"),
+  );
+  if (context == null) {
+    return jsonResponse(
+      { ok: false, errorMessage: "Authenticated user is required" },
+      { status: 401 },
+    );
+  }
+
+  let body: TokenBootstrapRequest;
+  try {
+    body = await request.json();
+  } catch (_) {
+    return jsonResponse({ ok: false, errorMessage: "Invalid JSON body" }, {
+      status: 400,
+    });
+  }
+
+  return jsonResponse(
+    await handleTokenBootstrap(
+      body,
+      context,
+      store ?? supabaseGoogleTokenStore(),
+    ),
+  );
+}
+
+if (import.meta.main) {
+  Deno.serve((request) => handleHttpRequest(request));
+}

@@ -1,2 +1,8 @@
 [functions.calendar-sync]
 verify_jwt = true
+
+[functions.google-token-bootstrap]
+verify_jwt = true
+
+[functions.tasks-sync]
+verify_jwt = true
