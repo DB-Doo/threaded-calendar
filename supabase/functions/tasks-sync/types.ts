@@ -29,6 +29,9 @@ export type ImportedGoogleTask = {
   dueDate?: string;
   status: "needsAction" | "completed";
   completed?: string;
+  hidden?: boolean;
+  deleted?: boolean;
+  updated?: string;
 };
 
 export type TasksImportRequest = {

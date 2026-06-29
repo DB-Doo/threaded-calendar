@@ -52,6 +52,8 @@ type GoogleTask = {
   due?: string;
   status?: string;
   completed?: string;
+  hidden?: boolean;
+  deleted?: boolean;
   updated?: string;
 };
 
@@ -186,7 +188,8 @@ export class GoogleTasksRestClient implements GoogleTasksClient {
       `${googleTasksBaseUrl}/lists/${encodeURIComponent(taskListId)}/tasks`,
     );
     url.searchParams.set("showCompleted", "true");
-    url.searchParams.set("showHidden", "false");
+    url.searchParams.set("showHidden", "true");
+    url.searchParams.set("showDeleted", "true");
     if (request?.dueMin?.trim()) {
       url.searchParams.set("dueMin", request.dueMin);
     }
@@ -321,6 +324,15 @@ function toImportedTask(
   }
   if (typeof googleTask.completed === "string") {
     importedTask.completed = googleTask.completed;
+  }
+  if (typeof googleTask.hidden === "boolean") {
+    importedTask.hidden = googleTask.hidden;
+  }
+  if (typeof googleTask.deleted === "boolean") {
+    importedTask.deleted = googleTask.deleted;
+  }
+  if (typeof googleTask.updated === "string") {
+    importedTask.updated = googleTask.updated;
   }
 
   return importedTask;

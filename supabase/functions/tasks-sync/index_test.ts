@@ -419,7 +419,6 @@ Deno.test("http handler default client returns controlled reconnect error", asyn
   assertEquals(response.status, 200);
   assertEquals(await response.json(), {
     ok: false,
-    errorMessage:
-      "Google Calendar connection unavailable; reconnect Google Calendar",
+    errorMessage: "Google Tasks connection unavailable; reconnect Google",
   });
 });

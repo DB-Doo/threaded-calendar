@@ -7,7 +7,10 @@ import {
   corsHeaders,
   jsonResponse,
 } from "../_shared/auth.ts";
-import { googleCalendarAccessTokenProvider } from "../_shared/google_tokens.ts";
+import {
+  googleCalendarAccessTokenProvider,
+  googleCalendarReconnectError,
+} from "../_shared/google_tokens.ts";
 import type {
   TasksImportRequest,
   TasksSyncContext,
@@ -67,7 +70,7 @@ export async function handleTasksSync(
     return {
       ok: false,
       errorMessage: error instanceof Error
-        ? error.message
+        ? tasksSyncErrorMessage(error)
         : "Tasks sync failed",
     };
   }
@@ -166,6 +169,13 @@ function isTasksSyncTask(value: unknown): value is TasksSyncTask {
     (task.status == null || task.status === "needsAction" ||
       task.status === "completed") &&
     (task.completed == null || typeof task.completed === "string");
+}
+
+function tasksSyncErrorMessage(error: Error): string {
+  if (error.message === googleCalendarReconnectError) {
+    return "Google Tasks connection unavailable; reconnect Google";
+  }
+  return error.message;
 }
 
 const defaultGoogleTasksClient: GoogleTasksClient = new GoogleTasksRestClient({
