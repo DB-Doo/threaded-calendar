@@ -51,6 +51,30 @@ void main() {
     expect(card.requiresDeleteConfirmation, isTrue);
   });
 
+  test('task card exposes Google task identity and completion state', () {
+    final card = TimelineCard(
+      id: 'task-1',
+      threadId: 'thread-1',
+      title: 'Pay bill',
+      kind: TimelineCardKind.task,
+      start: DateTime.utc(2026, 5, 22, 9),
+      end: DateTime.utc(2026, 5, 22, 10),
+      syncStatus: const SyncStatus.synced(),
+      googleTaskListId: '@default',
+      googleTaskId: 'google-task-1',
+      googleTaskStatus: GoogleTaskStatus.needsAction,
+    );
+
+    expect(card.isGoogleBacked, isTrue);
+    expect(card.isCompletedTask, isFalse);
+
+    final completed = card.completedTask(DateTime.utc(2026, 5, 22, 15));
+
+    expect(completed.googleTaskStatus, GoogleTaskStatus.completed);
+    expect(completed.googleTaskCompletedAt, DateTime.utc(2026, 5, 22, 15));
+    expect(completed.isCompletedTask, isTrue);
+  });
+
   test('copyWith can clear nullable card fields', () {
     final card = TimelineCard(
       id: 'card-3',

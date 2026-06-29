@@ -84,6 +84,30 @@ void main() {
     expect(card.isArchived, isTrue);
   });
 
+  test('card row maps Google Tasks metadata', () {
+    final card = SupabaseCalendarMapper.cardFromRow({
+      'id': 'task-1',
+      'thread_id': 'thread-1',
+      'title': 'Pay bill',
+      'notes': 'Before Friday',
+      'kind': 'task',
+      'starts_at': '2026-05-22T09:00:00.000Z',
+      'ends_at': '2026-05-22T10:00:00.000Z',
+      'sync_status': 'synced',
+      'google_calendar_id': null,
+      'google_event_id': null,
+      'google_task_list_id': '@default',
+      'google_task_id': 'task-google-1',
+      'google_task_status': 'completed',
+      'google_task_completed_at': '2026-05-22T15:00:00.000Z',
+    });
+
+    expect(card.googleTaskListId, '@default');
+    expect(card.googleTaskId, 'task-google-1');
+    expect(card.googleTaskStatus, GoogleTaskStatus.completed);
+    expect(card.googleTaskCompletedAt, DateTime.utc(2026, 5, 22, 15));
+  });
+
   test('card row maps all persisted sync statuses', () {
     final expectations = <String, TypeMatcher<SyncStatus>>{
       'synced': isA<SyncedStatus>(),
@@ -219,6 +243,30 @@ void main() {
     expect(row['google_event_id'], 'google-1');
     expect(row['archived_at'], isNull);
     expect(row['archive_expires_at'], isNull);
+  });
+
+  test('card maps Google Tasks metadata to row', () {
+    final row = SupabaseCalendarMapper.cardToRow(
+      TimelineCard(
+        id: 'task-1',
+        threadId: 'thread-1',
+        title: 'Pay bill',
+        kind: TimelineCardKind.task,
+        start: DateTime.utc(2026, 5, 22, 9),
+        end: DateTime.utc(2026, 5, 22, 10),
+        syncStatus: const SyncStatus.synced(),
+        googleTaskListId: '@default',
+        googleTaskId: 'task-google-1',
+        googleTaskStatus: GoogleTaskStatus.completed,
+        googleTaskCompletedAt: DateTime.utc(2026, 5, 22, 15),
+      ),
+      'owner-1',
+    );
+
+    expect(row['google_task_list_id'], '@default');
+    expect(row['google_task_id'], 'task-google-1');
+    expect(row['google_task_status'], 'completed');
+    expect(row['google_task_completed_at'], '2026-05-22T15:00:00.000Z');
   });
 
   test('card maps archive metadata to row', () {

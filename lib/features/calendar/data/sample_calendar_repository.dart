@@ -288,6 +288,9 @@ List<TimelineCard> _buildCards() {
       end: DateTime.utc(2026, 5, 20, 14),
       kind: TimelineCardKind.task,
       syncStatus: const SyncStatus.pending('update'),
+      googleTaskListId: '@default',
+      googleTaskId: 'google-poster',
+      googleTaskStatus: GoogleTaskStatus.needsAction,
     ),
     TimelineCard(
       id: 'draft',
@@ -297,6 +300,9 @@ List<TimelineCard> _buildCards() {
       end: DateTime.utc(2026, 5, 22, 15),
       kind: TimelineCardKind.task,
       syncStatus: const SyncStatus.conflict('Google event changed title'),
+      googleTaskListId: '@default',
+      googleTaskId: 'google-draft',
+      googleTaskStatus: GoogleTaskStatus.needsAction,
     ),
     TimelineCard(
       id: 'physio',

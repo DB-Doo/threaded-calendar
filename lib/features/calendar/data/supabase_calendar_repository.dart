@@ -36,6 +36,12 @@ final class SupabaseCalendarMapper {
       ),
       googleCalendarId: row['google_calendar_id'] as String?,
       googleEventId: row['google_event_id'] as String?,
+      googleTaskListId: row['google_task_list_id'] as String?,
+      googleTaskId: row['google_task_id'] as String?,
+      googleTaskStatus: GoogleTaskStatus.fromName(
+        row['google_task_status'] as String?,
+      ),
+      googleTaskCompletedAt: _dateTimeOrNull(row['google_task_completed_at']),
       archivedAt: _dateTimeOrNull(row['archived_at']),
       archiveExpiresAt: _dateTimeOrNull(row['archive_expires_at']),
     );
@@ -63,6 +69,10 @@ final class SupabaseCalendarMapper {
       'sync_message': _syncStatusMessage(card.syncStatus),
       'google_calendar_id': card.googleCalendarId,
       'google_event_id': card.googleEventId,
+      'google_task_list_id': card.googleTaskListId,
+      'google_task_id': card.googleTaskId,
+      'google_task_status': card.googleTaskStatus?.name,
+      'google_task_completed_at': _dateTimeToRow(card.googleTaskCompletedAt),
       'archived_at': _dateTimeToRow(card.archivedAt),
       'archive_expires_at': _dateTimeToRow(card.archiveExpiresAt),
     };

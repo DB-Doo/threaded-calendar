@@ -4,6 +4,20 @@ const _unset = Object();
 
 enum TimelineCardKind { event, task, reminder }
 
+enum GoogleTaskStatus {
+  needsAction,
+  completed;
+
+  static GoogleTaskStatus? fromName(String? value) {
+    return switch (value) {
+      'needsAction' => GoogleTaskStatus.needsAction,
+      'completed' => GoogleTaskStatus.completed,
+      null => null,
+      _ => throw FormatException('Unknown google_task_status value: $value'),
+    };
+  }
+}
+
 final class TimelineCard {
   const TimelineCard({
     required this.id,
@@ -16,6 +30,10 @@ final class TimelineCard {
     this.notes,
     this.googleCalendarId,
     this.googleEventId,
+    this.googleTaskListId,
+    this.googleTaskId,
+    this.googleTaskStatus,
+    this.googleTaskCompletedAt,
     this.archivedAt,
     this.archiveExpiresAt,
   });
@@ -30,10 +48,16 @@ final class TimelineCard {
   final String? notes;
   final String? googleCalendarId;
   final String? googleEventId;
+  final String? googleTaskListId;
+  final String? googleTaskId;
+  final GoogleTaskStatus? googleTaskStatus;
+  final DateTime? googleTaskCompletedAt;
   final DateTime? archivedAt;
   final DateTime? archiveExpiresAt;
 
-  bool get isGoogleBacked => googleEventId != null;
+  bool get isGoogleBacked => googleEventId != null || googleTaskId != null;
+  bool get isGoogleTaskBacked => googleTaskId != null;
+  bool get isCompletedTask => googleTaskStatus == GoogleTaskStatus.completed;
   bool get requiresDeleteConfirmation => isGoogleBacked;
   bool get isArchived => archivedAt != null;
 
@@ -48,6 +72,10 @@ final class TimelineCard {
     Object? notes = _unset,
     Object? googleCalendarId = _unset,
     Object? googleEventId = _unset,
+    Object? googleTaskListId = _unset,
+    Object? googleTaskId = _unset,
+    Object? googleTaskStatus = _unset,
+    Object? googleTaskCompletedAt = _unset,
     Object? archivedAt = _unset,
     Object? archiveExpiresAt = _unset,
   }) {
@@ -66,6 +94,18 @@ final class TimelineCard {
       googleEventId: identical(googleEventId, _unset)
           ? this.googleEventId
           : googleEventId as String?,
+      googleTaskListId: identical(googleTaskListId, _unset)
+          ? this.googleTaskListId
+          : googleTaskListId as String?,
+      googleTaskId: identical(googleTaskId, _unset)
+          ? this.googleTaskId
+          : googleTaskId as String?,
+      googleTaskStatus: identical(googleTaskStatus, _unset)
+          ? this.googleTaskStatus
+          : googleTaskStatus as GoogleTaskStatus?,
+      googleTaskCompletedAt: identical(googleTaskCompletedAt, _unset)
+          ? this.googleTaskCompletedAt
+          : googleTaskCompletedAt as DateTime?,
       archivedAt: identical(archivedAt, _unset)
           ? this.archivedAt
           : archivedAt as DateTime?,
@@ -77,5 +117,19 @@ final class TimelineCard {
 
   TimelineCard rescheduled({required DateTime start, required DateTime end}) {
     return copyWith(start: start, end: end);
+  }
+
+  TimelineCard completedTask(DateTime completedAt) {
+    return copyWith(
+      googleTaskStatus: GoogleTaskStatus.completed,
+      googleTaskCompletedAt: completedAt.toUtc(),
+    );
+  }
+
+  TimelineCard reopenedTask() {
+    return copyWith(
+      googleTaskStatus: GoogleTaskStatus.needsAction,
+      googleTaskCompletedAt: null,
+    );
   }
 }
