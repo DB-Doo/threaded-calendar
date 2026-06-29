@@ -22,6 +22,13 @@ final class SupabaseCalendarMapper {
   }
 
   static TimelineCard cardFromRow(Map<String, dynamic> row) {
+    final googleTaskListId = _trimmedOrNull(
+      row['google_task_list_id'] as String?,
+    );
+    final googleTaskId = _trimmedOrNull(row['google_task_id'] as String?);
+    final hasGoogleTaskIdentity =
+        googleTaskListId != null && googleTaskId != null;
+
     return TimelineCard(
       id: row['id'] as String,
       threadId: row['thread_id'] as String,
@@ -36,8 +43,8 @@ final class SupabaseCalendarMapper {
       ),
       googleCalendarId: row['google_calendar_id'] as String?,
       googleEventId: row['google_event_id'] as String?,
-      googleTaskListId: row['google_task_list_id'] as String?,
-      googleTaskId: row['google_task_id'] as String?,
+      googleTaskListId: hasGoogleTaskIdentity ? googleTaskListId : null,
+      googleTaskId: hasGoogleTaskIdentity ? googleTaskId : null,
       googleTaskStatus: GoogleTaskStatus.fromName(
         row['google_task_status'] as String?,
       ),
@@ -76,8 +83,12 @@ final class SupabaseCalendarMapper {
       'google_event_id': card.googleEventId,
       'google_task_list_id': hasGoogleTaskIdentity ? googleTaskListId : null,
       'google_task_id': hasGoogleTaskIdentity ? googleTaskId : null,
-      'google_task_status': card.googleTaskStatus?.name,
-      'google_task_completed_at': _dateTimeToRow(card.googleTaskCompletedAt),
+      'google_task_status': hasGoogleTaskIdentity
+          ? card.googleTaskStatus?.name
+          : null,
+      'google_task_completed_at': hasGoogleTaskIdentity
+          ? _dateTimeToRow(card.googleTaskCompletedAt)
+          : null,
       'archived_at': _dateTimeToRow(card.archivedAt),
       'archive_expires_at': _dateTimeToRow(card.archiveExpiresAt),
     };
@@ -137,8 +148,24 @@ final class SupabaseCalendarMapper {
   }
 
   static String? _trimmedOrNull(String? value) {
-    final trimmed = value?.trim();
-    return trimmed == null || trimmed.isEmpty ? null : trimmed;
+    if (value == null) {
+      return null;
+    }
+
+    var start = 0;
+    var end = value.length;
+    while (start < end && _isSqlIdentityWhitespace(value.codeUnitAt(start))) {
+      start += 1;
+    }
+    while (end > start && _isSqlIdentityWhitespace(value.codeUnitAt(end - 1))) {
+      end -= 1;
+    }
+
+    return start == end ? null : value.substring(start, end);
+  }
+
+  static bool _isSqlIdentityWhitespace(int codeUnit) {
+    return codeUnit == 0x20 || (codeUnit >= 0x09 && codeUnit <= 0x0d);
   }
 
   static Color _colorFromHex(String value) {

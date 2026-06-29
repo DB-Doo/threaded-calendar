@@ -57,8 +57,8 @@ final class TimelineCard {
 
   bool get isGoogleBacked => googleEventId != null || isGoogleTaskBacked;
   bool get isGoogleTaskBacked =>
-      googleTaskListId?.trim().isNotEmpty == true &&
-      googleTaskId?.trim().isNotEmpty == true;
+      _trimmedGoogleTaskIdentityOrNull(googleTaskListId) != null &&
+      _trimmedGoogleTaskIdentityOrNull(googleTaskId) != null;
   bool get isCompletedTask => googleTaskStatus == GoogleTaskStatus.completed;
   bool get requiresDeleteConfirmation => isGoogleBacked;
   bool get isArchived => archivedAt != null;
@@ -134,4 +134,25 @@ final class TimelineCard {
       googleTaskCompletedAt: null,
     );
   }
+}
+
+String? _trimmedGoogleTaskIdentityOrNull(String? value) {
+  if (value == null) {
+    return null;
+  }
+
+  var start = 0;
+  var end = value.length;
+  while (start < end && _isSqlIdentityWhitespace(value.codeUnitAt(start))) {
+    start += 1;
+  }
+  while (end > start && _isSqlIdentityWhitespace(value.codeUnitAt(end - 1))) {
+    end -= 1;
+  }
+
+  return start == end ? null : value.substring(start, end);
+}
+
+bool _isSqlIdentityWhitespace(int codeUnit) {
+  return codeUnit == 0x20 || (codeUnit >= 0x09 && codeUnit <= 0x0d);
 }

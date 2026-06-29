@@ -100,6 +100,33 @@ void main() {
     }
   });
 
+  test('Google task identity backing uses SQL whitespace semantics', () {
+    final asciiWhitespace = String.fromCharCodes([
+      0x09,
+      0x0a,
+      0x0b,
+      0x0c,
+      0x0d,
+      0x20,
+    ]);
+
+    expect(
+      _sampleCard()
+          .copyWith(
+            googleTaskListId: asciiWhitespace,
+            googleTaskId: 'google-task-1',
+          )
+          .isGoogleTaskBacked,
+      isFalse,
+    );
+    expect(
+      _sampleCard()
+          .copyWith(googleTaskListId: '\u00a0', googleTaskId: '\u00a0')
+          .isGoogleTaskBacked,
+      isTrue,
+    );
+  });
+
   test('copyWith can clear nullable card fields', () {
     final card = TimelineCard(
       id: 'card-3',
