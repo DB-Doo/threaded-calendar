@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:supabase/supabase.dart';
 import 'package:threaded_calendar/features/calendar/data/supabase_calendar_repository.dart';
@@ -297,6 +299,43 @@ void main() {
     expect(row['google_task_completed_at'], '2026-05-22T15:00:00.000Z');
   });
 
+  test('card normalizes blank Google task identity to row', () {
+    final listBlankRow = SupabaseCalendarMapper.cardToRow(
+      TimelineCard(
+        id: 'task-1',
+        threadId: 'thread-1',
+        title: 'Pay bill',
+        kind: TimelineCardKind.task,
+        start: DateTime.utc(2026, 5, 22, 9),
+        end: DateTime.utc(2026, 5, 22, 10),
+        syncStatus: const SyncStatus.synced(),
+        googleTaskListId: '   ',
+        googleTaskId: ' task-google-1 ',
+      ),
+      'owner-1',
+    );
+    final taskBlankRow = SupabaseCalendarMapper.cardToRow(
+      TimelineCard(
+        id: 'task-2',
+        threadId: 'thread-1',
+        title: 'Pay bill',
+        kind: TimelineCardKind.task,
+        start: DateTime.utc(2026, 5, 22, 9),
+        end: DateTime.utc(2026, 5, 22, 10),
+        syncStatus: const SyncStatus.synced(),
+        googleTaskListId: ' @default ',
+        googleTaskId: '\t',
+      ),
+      'owner-1',
+    );
+
+    expect(listBlankRow['google_task_list_id'], isNull);
+    expect(listBlankRow['google_task_id'], 'task-google-1');
+
+    expect(taskBlankRow['google_task_list_id'], '@default');
+    expect(taskBlankRow['google_task_id'], isNull);
+  });
+
   test('card maps archive metadata to row', () {
     final archived = _existingCard().copyWith(
       archivedAt: DateTime.utc(2026, 6),
@@ -335,6 +374,33 @@ void main() {
 
     expect(row['sync_status'], 'failed');
     expect(row['sync_message'], 'Google quota exceeded');
+  });
+
+  test('Google task metadata migration uses trimmed identity checks', () {
+    final migration = File(
+      'supabase/migrations/0003_google_task_metadata.sql',
+    ).readAsStringSync();
+
+    expect(
+      migration,
+      contains("nullif(btrim(google_task_list_id), '') is null"),
+    );
+    expect(migration, contains("nullif(btrim(google_task_id), '') is null"));
+    expect(
+      migration,
+      contains("nullif(btrim(google_task_list_id), '') is not null"),
+    );
+    expect(
+      migration,
+      contains("nullif(btrim(google_task_id), '') is not null"),
+    );
+    expect(
+      migration,
+      contains(
+        "nullif(btrim(google_task_list_id), ''),\n"
+        "  nullif(btrim(google_task_id), '')",
+      ),
+    );
   });
 
   test('thread row rejects malformed color', () {

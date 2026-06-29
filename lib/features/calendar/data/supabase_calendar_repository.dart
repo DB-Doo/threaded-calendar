@@ -69,8 +69,8 @@ final class SupabaseCalendarMapper {
       'sync_message': _syncStatusMessage(card.syncStatus),
       'google_calendar_id': card.googleCalendarId,
       'google_event_id': card.googleEventId,
-      'google_task_list_id': card.googleTaskListId,
-      'google_task_id': card.googleTaskId,
+      'google_task_list_id': _trimmedOrNull(card.googleTaskListId),
+      'google_task_id': _trimmedOrNull(card.googleTaskId),
       'google_task_status': card.googleTaskStatus?.name,
       'google_task_completed_at': _dateTimeToRow(card.googleTaskCompletedAt),
       'archived_at': _dateTimeToRow(card.archivedAt),
@@ -129,6 +129,11 @@ final class SupabaseCalendarMapper {
 
   static String? _dateTimeToRow(DateTime? value) {
     return value?.toUtc().toIso8601String();
+  }
+
+  static String? _trimmedOrNull(String? value) {
+    final trimmed = value?.trim();
+    return trimmed == null || trimmed.isEmpty ? null : trimmed;
   }
 
   static Color _colorFromHex(String value) {
