@@ -66,6 +66,7 @@ void main() {
     );
 
     expect(card.isGoogleBacked, isTrue);
+    expect(card.isGoogleTaskBacked, isTrue);
     expect(card.isCompletedTask, isFalse);
 
     final completed = card.completedTask(DateTime.utc(2026, 5, 22, 15));
@@ -73,6 +74,30 @@ void main() {
     expect(completed.googleTaskStatus, GoogleTaskStatus.completed);
     expect(completed.googleTaskCompletedAt, DateTime.utc(2026, 5, 22, 15));
     expect(completed.isCompletedTask, isTrue);
+
+    final reopened = completed.reopenedTask();
+
+    expect(reopened.googleTaskStatus, GoogleTaskStatus.needsAction);
+    expect(reopened.googleTaskCompletedAt, isNull);
+    expect(reopened.isCompletedTask, isFalse);
+  });
+
+  test('partial Google task identity is not Google-backed', () {
+    final cases = [
+      _sampleCard().copyWith(googleTaskListId: '@default'),
+      _sampleCard().copyWith(googleTaskId: 'google-task-1'),
+      _sampleCard().copyWith(googleTaskListId: '@default', googleTaskId: ''),
+      _sampleCard().copyWith(
+        googleTaskListId: '   ',
+        googleTaskId: 'google-task-1',
+      ),
+    ];
+
+    for (final card in cases) {
+      expect(card.isGoogleTaskBacked, isFalse);
+      expect(card.isGoogleBacked, isFalse);
+      expect(card.requiresDeleteConfirmation, isFalse);
+    }
   });
 
   test('copyWith can clear nullable card fields', () {
@@ -86,6 +111,10 @@ void main() {
       notes: 'Call inspector first',
       googleCalendarId: 'primary',
       googleEventId: 'google-event-456',
+      googleTaskListId: '@default',
+      googleTaskId: 'google-task-456',
+      googleTaskStatus: GoogleTaskStatus.completed,
+      googleTaskCompletedAt: DateTime.utc(2026, 5, 23, 11),
       syncStatus: const SyncStatus.synced(),
     );
 
@@ -93,11 +122,19 @@ void main() {
       notes: null,
       googleCalendarId: null,
       googleEventId: null,
+      googleTaskListId: null,
+      googleTaskId: null,
+      googleTaskStatus: null,
+      googleTaskCompletedAt: null,
     );
 
     expect(cleared.notes, isNull);
     expect(cleared.googleCalendarId, isNull);
     expect(cleared.googleEventId, isNull);
+    expect(cleared.googleTaskListId, isNull);
+    expect(cleared.googleTaskId, isNull);
+    expect(cleared.googleTaskStatus, isNull);
+    expect(cleared.googleTaskCompletedAt, isNull);
     expect(cleared.requiresDeleteConfirmation, isFalse);
   });
 

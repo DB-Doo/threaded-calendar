@@ -55,8 +55,10 @@ final class TimelineCard {
   final DateTime? archivedAt;
   final DateTime? archiveExpiresAt;
 
-  bool get isGoogleBacked => googleEventId != null || googleTaskId != null;
-  bool get isGoogleTaskBacked => googleTaskId != null;
+  bool get isGoogleBacked => googleEventId != null || isGoogleTaskBacked;
+  bool get isGoogleTaskBacked =>
+      googleTaskListId?.trim().isNotEmpty == true &&
+      googleTaskId?.trim().isNotEmpty == true;
   bool get isCompletedTask => googleTaskStatus == GoogleTaskStatus.completed;
   bool get requiresDeleteConfirmation => isGoogleBacked;
   bool get isArchived => archivedAt != null;

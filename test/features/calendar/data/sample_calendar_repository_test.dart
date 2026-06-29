@@ -65,6 +65,22 @@ void main() {
     _expectPending(stored.syncStatus, 'create');
   });
 
+  test('sample task conflict refers to Google task changes', () async {
+    final repository = SampleCalendarRepository();
+
+    final snapshot = await repository.loadWeek(DateTime.utc(2026, 5, 22));
+    final draft = snapshot.cards.singleWhere((card) => card.id == 'draft');
+
+    expect(
+      draft.syncStatus,
+      isA<ConflictSyncStatus>().having(
+        (status) => status.message,
+        'message',
+        'Google task changed title',
+      ),
+    );
+  });
+
   test('delete removes a card and dependent links', () async {
     final repository = SampleCalendarRepository();
 

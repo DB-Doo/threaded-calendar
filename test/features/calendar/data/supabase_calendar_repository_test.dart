@@ -183,6 +183,34 @@ void main() {
     );
   });
 
+  test('card row rejects unknown Google task status', () {
+    expect(
+      () => SupabaseCalendarMapper.cardFromRow({
+        'id': 'task-1',
+        'thread_id': 'thread-1',
+        'title': 'Pay bill',
+        'notes': null,
+        'kind': 'task',
+        'starts_at': '2026-05-22T09:00:00.000Z',
+        'ends_at': '2026-05-22T10:00:00.000Z',
+        'sync_status': 'synced',
+        'google_calendar_id': null,
+        'google_event_id': null,
+        'google_task_list_id': '@default',
+        'google_task_id': 'task-google-1',
+        'google_task_status': 'done-ish',
+        'google_task_completed_at': null,
+      }),
+      throwsA(
+        isA<FormatException>().having(
+          (error) => error.message,
+          'message',
+          contains('Unknown google_task_status'),
+        ),
+      ),
+    );
+  });
+
   test('card row normalizes offset timestamps to utc instants', () {
     final card = SupabaseCalendarMapper.cardFromRow({
       'id': 'card-1',

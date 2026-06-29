@@ -299,7 +299,7 @@ List<TimelineCard> _buildCards() {
       start: DateTime.utc(2026, 5, 22, 14),
       end: DateTime.utc(2026, 5, 22, 15),
       kind: TimelineCardKind.task,
-      syncStatus: const SyncStatus.conflict('Google event changed title'),
+      syncStatus: const SyncStatus.conflict('Google task changed title'),
       googleTaskListId: '@default',
       googleTaskId: 'google-draft',
       googleTaskStatus: GoogleTaskStatus.needsAction,
