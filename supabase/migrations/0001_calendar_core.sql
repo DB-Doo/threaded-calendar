@@ -70,21 +70,11 @@ create table public.conflict_records (
   foreign key (owner_id, card_id) references public.timeline_cards(owner_id, id) on delete cascade
 );
 
-create table public.google_oauth_tokens (
-  owner_id uuid primary key references auth.users(id) on delete cascade,
-  access_token text,
-  refresh_token text not null,
-  expires_at timestamptz,
-  scopes text[] not null default '{}',
-  updated_at timestamptz not null default now()
-);
-
 alter table public.calendar_threads enable row level security;
 alter table public.timeline_cards enable row level security;
 alter table public.dependency_links enable row level security;
 alter table public.calendar_sync_states enable row level security;
 alter table public.conflict_records enable row level security;
-alter table public.google_oauth_tokens enable row level security;
 
 create index timeline_cards_owner_thread_idx
 on public.timeline_cards (owner_id, thread_id);
@@ -132,8 +122,3 @@ create policy "conflict_records_owner_access"
 on public.conflict_records for all
 using (auth.uid() = owner_id)
 with check (auth.uid() = owner_id);
-
-create policy "google_oauth_tokens_no_client_access"
-on public.google_oauth_tokens for all
-using (false)
-with check (false);

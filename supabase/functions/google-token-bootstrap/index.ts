@@ -94,7 +94,7 @@ export async function handleHttpRequest(
     );
   }
 
-  let body: TokenBootstrapRequest;
+  let body: unknown;
   try {
     body = await request.json();
   } catch (_) {
@@ -103,13 +103,29 @@ export async function handleHttpRequest(
     });
   }
 
-  return jsonResponse(
-    await handleTokenBootstrap(
-      body,
-      context,
-      store ?? supabaseGoogleTokenStore(),
-    ),
-  );
+  if (body == null || typeof body !== "object" || Array.isArray(body)) {
+    return jsonResponse({
+      ok: false,
+      errorMessage: "JSON object body required",
+    }, {
+      status: 400,
+    });
+  }
+
+  try {
+    return jsonResponse(
+      await handleTokenBootstrap(
+        body as TokenBootstrapRequest,
+        context,
+        store ?? supabaseGoogleTokenStore(),
+      ),
+    );
+  } catch (error) {
+    console.error("Token storage failed", error);
+    return jsonResponse({ ok: false, errorMessage: "Token storage failed" }, {
+      status: 500,
+    });
+  }
 }
 
 if (import.meta.main) {
