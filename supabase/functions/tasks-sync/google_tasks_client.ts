@@ -190,6 +190,7 @@ export class GoogleTasksRestClient implements GoogleTasksClient {
     url.searchParams.set("showCompleted", "true");
     url.searchParams.set("showHidden", "true");
     url.searchParams.set("showDeleted", "true");
+    url.searchParams.set("showAssigned", "true");
     if (request?.dueMin?.trim()) {
       url.searchParams.set("dueMin", request.dueMin);
     }

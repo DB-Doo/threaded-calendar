@@ -65,7 +65,7 @@ Deno.test("importTasks lists task lists and tasks, preserves source list ids, an
 
       if (
         url ===
-          "https://tasks.googleapis.com/tasks/v1/lists/primary/tasks?showCompleted=true&showHidden=true&showDeleted=true&dueMin=2026-05-01&dueMax=2026-05-31"
+          "https://tasks.googleapis.com/tasks/v1/lists/primary/tasks?showCompleted=true&showHidden=true&showDeleted=true&showAssigned=true&dueMin=2026-05-01&dueMax=2026-05-31"
       ) {
         return jsonResponse({
           items: [{
@@ -93,7 +93,7 @@ Deno.test("importTasks lists task lists and tasks, preserves source list ids, an
 
       if (
         url ===
-          "https://tasks.googleapis.com/tasks/v1/lists/list%2Fwith%20spaces/tasks?showCompleted=true&showHidden=true&showDeleted=true&dueMin=2026-05-01&dueMax=2026-05-31"
+          "https://tasks.googleapis.com/tasks/v1/lists/list%2Fwith%20spaces/tasks?showCompleted=true&showHidden=true&showDeleted=true&showAssigned=true&dueMin=2026-05-01&dueMax=2026-05-31"
       ) {
         return jsonResponse({
           items: [{
@@ -123,8 +123,8 @@ Deno.test("importTasks lists task lists and tasks, preserves source list ids, an
     requests.map((request) => request.url),
     [
       "https://tasks.googleapis.com/tasks/v1/users/@me/lists",
-      "https://tasks.googleapis.com/tasks/v1/lists/primary/tasks?showCompleted=true&showHidden=true&showDeleted=true&dueMin=2026-05-01&dueMax=2026-05-31",
-      "https://tasks.googleapis.com/tasks/v1/lists/list%2Fwith%20spaces/tasks?showCompleted=true&showHidden=true&showDeleted=true&dueMin=2026-05-01&dueMax=2026-05-31",
+      "https://tasks.googleapis.com/tasks/v1/lists/primary/tasks?showCompleted=true&showHidden=true&showDeleted=true&showAssigned=true&dueMin=2026-05-01&dueMax=2026-05-31",
+      "https://tasks.googleapis.com/tasks/v1/lists/list%2Fwith%20spaces/tasks?showCompleted=true&showHidden=true&showDeleted=true&showAssigned=true&dueMin=2026-05-01&dueMax=2026-05-31",
     ],
   );
   assertEquals(result, [
@@ -367,7 +367,7 @@ Deno.test("importTasks follows task list and task pagination", async () => {
       }
       if (
         url ===
-          "https://tasks.googleapis.com/tasks/v1/lists/primary/tasks?showCompleted=true&showHidden=true&showDeleted=true"
+          "https://tasks.googleapis.com/tasks/v1/lists/primary/tasks?showCompleted=true&showHidden=true&showDeleted=true&showAssigned=true"
       ) {
         return jsonResponse({
           items: [{ id: "primary-task-1", title: "First page" }],
@@ -376,7 +376,7 @@ Deno.test("importTasks follows task list and task pagination", async () => {
       }
       if (
         url ===
-          "https://tasks.googleapis.com/tasks/v1/lists/primary/tasks?showCompleted=true&showHidden=true&showDeleted=true&pageToken=tasks-page-2"
+          "https://tasks.googleapis.com/tasks/v1/lists/primary/tasks?showCompleted=true&showHidden=true&showDeleted=true&showAssigned=true&pageToken=tasks-page-2"
       ) {
         return jsonResponse({
           items: [{ id: "primary-task-2", title: "Second page" }],
@@ -384,7 +384,7 @@ Deno.test("importTasks follows task list and task pagination", async () => {
       }
       if (
         url ===
-          "https://tasks.googleapis.com/tasks/v1/lists/second/tasks?showCompleted=true&showHidden=true&showDeleted=true"
+          "https://tasks.googleapis.com/tasks/v1/lists/second/tasks?showCompleted=true&showHidden=true&showDeleted=true&showAssigned=true"
       ) {
         return jsonResponse({
           items: [{ id: "second-task-1", title: "Second list" }],
@@ -400,9 +400,9 @@ Deno.test("importTasks follows task list and task pagination", async () => {
   assertEquals(requests, [
     "https://tasks.googleapis.com/tasks/v1/users/@me/lists",
     "https://tasks.googleapis.com/tasks/v1/users/@me/lists?pageToken=lists-page-2",
-    "https://tasks.googleapis.com/tasks/v1/lists/primary/tasks?showCompleted=true&showHidden=true&showDeleted=true",
-    "https://tasks.googleapis.com/tasks/v1/lists/primary/tasks?showCompleted=true&showHidden=true&showDeleted=true&pageToken=tasks-page-2",
-    "https://tasks.googleapis.com/tasks/v1/lists/second/tasks?showCompleted=true&showHidden=true&showDeleted=true",
+    "https://tasks.googleapis.com/tasks/v1/lists/primary/tasks?showCompleted=true&showHidden=true&showDeleted=true&showAssigned=true",
+    "https://tasks.googleapis.com/tasks/v1/lists/primary/tasks?showCompleted=true&showHidden=true&showDeleted=true&showAssigned=true&pageToken=tasks-page-2",
+    "https://tasks.googleapis.com/tasks/v1/lists/second/tasks?showCompleted=true&showHidden=true&showDeleted=true&showAssigned=true",
   ]);
   assertEquals(
     result.map((importedTask) => importedTask.googleTaskId),
