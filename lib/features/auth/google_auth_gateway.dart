@@ -62,9 +62,10 @@ abstract interface class GoogleAuthGateway {
 
   Future<GoogleAuthSession?> sessionFromCallback(Uri uri);
 
-  Future<GoogleAuthBootstrapResult> bootstrapGoogleTokens(
-    Map<String, Object?> body,
-  );
+  Future<GoogleAuthBootstrapResult> bootstrapGoogleTokens({
+    required String supabaseAccessToken,
+    required Map<String, Object?> body,
+  });
 }
 
 final class SupabaseGoogleAuthGateway implements GoogleAuthGateway {
@@ -126,7 +127,10 @@ final class SupabaseGoogleAuthGateway implements GoogleAuthGateway {
       return null;
     }
     try {
-      final response = await _client.auth.getSessionFromUrl(uri);
+      final response = await _client.auth.getSessionFromUrl(
+        uri,
+        storeSession: false,
+      );
       final session = response.session;
       return GoogleAuthSession(
         supabaseAccessToken: session.accessToken,
@@ -142,11 +146,13 @@ final class SupabaseGoogleAuthGateway implements GoogleAuthGateway {
   }
 
   @override
-  Future<GoogleAuthBootstrapResult> bootstrapGoogleTokens(
-    Map<String, Object?> body,
-  ) async {
+  Future<GoogleAuthBootstrapResult> bootstrapGoogleTokens({
+    required String supabaseAccessToken,
+    required Map<String, Object?> body,
+  }) async {
     final response = await _client.functions.invoke(
       'google-token-bootstrap',
+      headers: {'Authorization': 'Bearer $supabaseAccessToken'},
       body: body,
     );
     return GoogleAuthBootstrapResult.fromFunctionData(response.data);

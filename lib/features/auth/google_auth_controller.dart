@@ -49,11 +49,14 @@ final class GoogleAuthController {
     }
     final GoogleAuthBootstrapResult result;
     try {
-      result = await _gateway.bootstrapGoogleTokens({
-        'providerToken': providerToken,
-        'providerRefreshToken': providerRefreshToken,
-        'requiredScopes': requiredScopes,
-      });
+      result = await _gateway.bootstrapGoogleTokens(
+        supabaseAccessToken: session.supabaseAccessToken,
+        body: {
+          'providerToken': providerToken,
+          'providerRefreshToken': providerRefreshToken,
+          'requiredScopes': requiredScopes,
+        },
+      );
     } catch (_) {
       return GoogleConnectionState.failed;
     }

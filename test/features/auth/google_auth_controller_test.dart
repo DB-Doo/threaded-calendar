@@ -1,4 +1,9 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:supabase/supabase.dart';
 import 'package:threaded_calendar/app/app_config.dart';
 import 'package:threaded_calendar/features/auth/google_auth_controller.dart';
 import 'package:threaded_calendar/features/auth/google_auth_gateway.dart';
@@ -78,6 +83,76 @@ void main() {
     },
   );
 
+  test('Supabase gateway keeps callback session transient', () async {
+    final server = await _serveSupabaseAuthUser();
+    final client = SupabaseClient(
+      'http://127.0.0.1:${server.port}',
+      'anon-key',
+      authOptions: const AuthClientOptions(authFlowType: AuthFlowType.implicit),
+    );
+    final gateway = SupabaseGoogleAuthGateway(client);
+
+    final session = await gateway.sessionFromCallback(
+      Uri.parse(
+        'http://127.0.0.1:56691/'
+        '#access_token=supabase-jwt'
+        '&expires_in=3600'
+        '&refresh_token=supabase-refresh'
+        '&token_type=bearer'
+        '&provider_token=google-access'
+        '&provider_refresh_token=google-refresh',
+      ),
+    );
+
+    expect(session?.supabaseAccessToken, 'supabase-jwt');
+    expect(session?.providerToken, 'google-access');
+    expect(session?.providerRefreshToken, 'google-refresh');
+    expect(client.auth.currentSession, isNull);
+  });
+
+  test(
+    'Supabase gateway authorizes bootstrap with callback session JWT',
+    () async {
+      final requestCompleter = Completer<HttpRequest>();
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      unawaited(() async {
+        final request = await server.first;
+        requestCompleter.complete(request);
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(jsonEncode({'ok': true}));
+        await request.response.close();
+      }());
+      final gateway = SupabaseGoogleAuthGateway(
+        SupabaseClient(
+          'http://127.0.0.1:${server.port}',
+          'anon-key',
+          authOptions: const AuthClientOptions(
+            authFlowType: AuthFlowType.implicit,
+          ),
+        ),
+      );
+
+      final result = await gateway.bootstrapGoogleTokens(
+        supabaseAccessToken: 'supabase-jwt',
+        body: {
+          'providerToken': 'google-access',
+          'providerRefreshToken': 'google-refresh',
+          'requiredScopes': GoogleAuthController.requiredScopes,
+        },
+      );
+      final request = await requestCompleter.future;
+
+      expect(result.status, GoogleAuthBootstrapStatus.ok);
+      expect(request.method, 'POST');
+      expect(request.uri.path, '/functions/v1/google-token-bootstrap');
+      expect(
+        request.headers.value(HttpHeaders.authorizationHeader),
+        'Bearer supabase-jwt',
+      );
+    },
+  );
+
   test(
     'callback sends transient provider tokens to bootstrap function',
     () async {
@@ -95,6 +170,7 @@ void main() {
       );
 
       expect(state, GoogleConnectionState.connected);
+      expect(gateway.bootstrapAccessTokens.single, 'supabase-jwt');
       expect(gateway.bootstrapBodies.single, {
         'providerToken': 'google-access',
         'providerRefreshToken': 'google-refresh',
@@ -198,6 +274,7 @@ void main() {
       );
 
       expect(state, GoogleConnectionState.reconnectNeeded);
+      expect(gateway.bootstrapAccessTokens.single, 'supabase-jwt');
       expect(gateway.bootstrapBodies.single, {
         'providerToken': 'google-access',
         'providerRefreshToken': 'google-refresh',
@@ -224,6 +301,7 @@ void main() {
       );
 
       expect(state, GoogleConnectionState.failed);
+      expect(gateway.bootstrapAccessTokens.single, 'supabase-jwt');
       expect(gateway.bootstrapBodies.single, {
         'providerToken': 'google-access',
         'providerRefreshToken': 'google-refresh',
@@ -248,6 +326,7 @@ void main() {
     );
 
     expect(state, GoogleConnectionState.failed);
+    expect(gateway.bootstrapAccessTokens.single, 'supabase-jwt');
     expect(gateway.bootstrapBodies.single, {
       'providerToken': 'google-access',
       'providerRefreshToken': 'google-refresh',
@@ -298,6 +377,7 @@ final class _FakeGoogleAuthGateway implements GoogleAuthGateway {
   final signInRequests =
       <({String redirectTo, String scopes, Map<String, String> queryParams})>[];
   final launchedUrls = <Uri>[];
+  final bootstrapAccessTokens = <String>[];
   final bootstrapBodies = <Map<String, Object?>>[];
   GoogleAuthSession? callbackSession;
   Object? callbackException;
@@ -334,9 +414,11 @@ final class _FakeGoogleAuthGateway implements GoogleAuthGateway {
   }
 
   @override
-  Future<GoogleAuthBootstrapResult> bootstrapGoogleTokens(
-    Map<String, Object?> body,
-  ) async {
+  Future<GoogleAuthBootstrapResult> bootstrapGoogleTokens({
+    required String supabaseAccessToken,
+    required Map<String, Object?> body,
+  }) async {
+    bootstrapAccessTokens.add(supabaseAccessToken);
     bootstrapBodies.add(body);
     final exception = bootstrapException;
     if (exception != null) {
@@ -344,4 +426,25 @@ final class _FakeGoogleAuthGateway implements GoogleAuthGateway {
     }
     return bootstrapResult;
   }
+}
+
+Future<HttpServer> _serveSupabaseAuthUser() async {
+  final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+  addTearDown(() => server.close(force: true));
+  unawaited(() async {
+    await for (final request in server) {
+      request.response.headers.contentType = ContentType.json;
+      request.response.write(
+        jsonEncode({
+          'id': 'user-1',
+          'aud': 'authenticated',
+          'app_metadata': <String, Object?>{},
+          'user_metadata': <String, Object?>{},
+          'created_at': '2026-06-29T00:00:00.000Z',
+        }),
+      );
+      await request.response.close();
+    }
+  }());
+  return server;
 }
